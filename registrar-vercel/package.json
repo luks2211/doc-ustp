@@ -1,0 +1,9 @@
+{
+  "name": "registrar-api",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "mysql2": "^3.11.0",
+    "bcryptjs": "^2.4.3"
+  }
+}

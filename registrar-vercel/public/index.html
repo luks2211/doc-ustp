@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Registrar System</title>
+<style>body{font:16px system-ui;max-width:760px;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}</style></head>
+<body>
+<h1>Automated Registrar</h1>
+<p id="status">Checking database…</p>
+<h2>Document Types</h2><table id="docs"></table>
+<h2>Open Slots</h2><table id="slots"></table>
+<script>
+const t=(rows,el)=>{if(!rows.length){el.innerHTML='<tr><td>None</td></tr>';return}
+ el.innerHTML='<tr>'+Object.keys(rows[0]).map(k=>`<th>${k}</th>`).join('')+'</tr>'+
+ rows.map(r=>'<tr>'+Object.values(r).map(v=>`<td>${v??''}</td>`).join('')+'</tr>').join('')};
+fetch('/api/health').then(r=>r.json()).then(j=>status.textContent=j.ok?`Database connected (${j.users} users)`:'DB error: '+j.error);
+fetch('/api/doctypes').then(r=>r.json()).then(r=>t(r,docs));
+fetch('/api/schedules').then(r=>r.json()).then(r=>t(r,slots));
+</script></body></html>
