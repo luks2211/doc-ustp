@@ -102,7 +102,7 @@ function loginView() {
         <form class="login-card" id="login-form">
           ${brand()}
           ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
-          <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="Student ID or email" name="identifier" placeholder="Student ID or Email" autocomplete="username" required></label>
+          <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="ID" name="identifier" placeholder="ID" autocomplete="username" required></label>
           <label class="login-field"><span class="field-icon">${assetIcon("ad48d1be35f371d0.png")}</span><input id="login-password" aria-label="Password" name="password" placeholder="Password" type="password" autocomplete="current-password" required>
             <button type="button" data-action="toggle-password" aria-label="Show password" aria-pressed="false">${assetIcon("62c2b87dcb788df2.png")}</button>
           </label>

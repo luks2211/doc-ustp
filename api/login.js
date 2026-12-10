@@ -11,7 +11,7 @@ export default async function handler(req, res) {
   try {
     const { identifier, password, portal = "student" } = readBody(req);
     if (typeof identifier !== "string" || !identifier.trim() || typeof password !== "string" || !password) {
-      return res.status(400).json({ error: "Enter your Student ID or email and password." });
+      return res.status(400).json({ error: "Enter your ID and password." });
     }
     if (!["student", "staff"].includes(portal)) {
       return res.status(400).json({ error: "Choose a valid portal." });
@@ -21,8 +21,8 @@ export default async function handler(req, res) {
       `SELECT UserID, StudentID, FullName, Email, Role, AccountStatus, PasswordHash,
               FirstName, MiddleName, LastName, Suffix, Affiliation, YearGraduated,
               College, Degree, Course, YearLevel, RecordName, ContactNumber, Address
-       FROM Users WHERE StudentID = ? OR Email = ? LIMIT 1`,
-      [identifier.trim(), identifier.trim().toLowerCase()],
+       FROM Users WHERE StudentID = ? LIMIT 1`,
+      [identifier.trim()],
     );
     const user = rows[0];
     if (!user || !(await bcrypt.compare(password, user.PasswordHash))) {
