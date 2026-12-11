@@ -2256,3 +2256,57 @@ h1 {
   box-shadow: none;
   transform: none;
 }
+
+.portal-select {
+  width: min(460px, 92vw);
+  min-height: 0;
+  gap: 18px;
+}
+
+.portal-select > h1 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 20px;
+  text-align: center;
+}
+
+.portal-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid #d5dbe5;
+  color: var(--navy);
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.portal-choice:hover,
+.portal-choice:focus-visible {
+  border-color: var(--blue);
+  background-color: #f3f8fc;
+}
+
+.portal-choice strong {
+  font-size: 16px;
+}
+
+.portal-choice span {
+  color: #647084;
+  font-size: 13px;
+}
+
+.portal-choice.admin:hover,
+.portal-choice.admin:focus-visible {
+  border-color: var(--yellow);
+  background-color: #fffaf0;
+}
+
+.login-portal-title {
+  margin: 0;
+  color: var(--navy);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
