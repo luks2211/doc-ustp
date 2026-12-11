@@ -40,6 +40,7 @@ const state = {
   topic: null,
   profileTab: "Recent Activity",
   profileData: null,
+  accountDraft: {},
   modal: null,
   notice: "",
   requestNumber: "",
@@ -131,7 +132,12 @@ function loginView() {
 }
 
 function sidebar() {
-  const links = state.role === "student" ? studentNav : staffNav;
+  const isAdmin = String(state.user?.Role).toLowerCase() === "admin";
+  const links = state.role === "student"
+    ? studentNav
+    : isAdmin
+      ? [...staffNav, ["accounts", "Accounts", "b36150c398756307.png"]]
+      : staffNav;
   return `
     <aside class="sidebar">
       ${brand()}
@@ -526,6 +532,27 @@ function logsPage() {
   </div></div>`;
 }
 
+function accountsPage() {
+  const draft = state.accountDraft;
+  return `<div class="page-scroll account-page">
+    <h1>Manage Accounts</h1>
+    <p>Create an active account. Passwords are securely hashed before they are stored.</p>
+    <form class="info-form account-form" id="account-form">
+      ${field("Full name", "fullName", { required: true, value: draft.fullName || "" })}
+      ${field("Email address", "email", { type: "email", required: true, value: draft.email || "" })}
+      ${field("Role", "role", {
+        choices: ["Student", "Alumni", "Staff", "Admin"],
+        required: true,
+        value: draft.role || "Student",
+      })}
+      ${field("Student ID (required for students/alumni)", "studentId", { value: draft.studentId || "" })}
+      <label class="field"><span>Initial password (at least 8 characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <p class="account-note">Student IDs may be left blank for staff and admin accounts. Share initial passwords privately.</p>
+      <button class="primary" type="submit">Create Account</button>
+    </form>
+  </div>`;
+}
+
 function modalView() {
   if (!state.modal) return "";
   const { name, reservationId, requestId, logId } = state.modal;
@@ -582,6 +609,7 @@ function pageView() {
   if (state.page === "profile") return profilePage();
   if (state.page === "help") return helpPage();
   if (state.page === "logs") return logsPage();
+  if (state.page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") return accountsPage();
   return requestHome();
 }
 
@@ -855,6 +883,33 @@ app.addEventListener("submit", async (event) => {
       await loadPageData();
     } catch (error) {
       state.notice = `Signed in, but page data could not be loaded: ${error.message}`;
+    }
+    render();
+    return;
+  }
+  if (event.target.id === "account-form") {
+    if (!event.target.reportValidity()) return;
+    const data = new FormData(event.target);
+    const account = {
+      fullName: data.get("fullName"),
+      email: data.get("email"),
+      studentId: data.get("studentId"),
+      role: data.get("role"),
+      password: data.get("password"),
+    };
+    state.accountDraft = {
+      fullName: account.fullName,
+      email: account.email,
+      studentId: account.studentId,
+      role: account.role,
+    };
+    state.notice = "";
+    try {
+      const result = await apiRequest("/api/users", { method: "POST", body: account });
+      state.notice = `Account created for ${result.user.FullName}. Share the initial password privately.`;
+      state.accountDraft = {};
+    } catch (error) {
+      state.notice = error.message;
     }
     render();
     return;
@@ -1141,6 +1196,7 @@ app.addEventListener("click", async (event) => {
         state.user = null;
         state.role = null;
         state.loginRole = "student";
+        state.accountDraft = {};
         window.history.replaceState(null, "", "/student-login");
         state.page = "request";
         state.wizard = false;
