@@ -578,11 +578,18 @@ function modalView() {
     if (!request) return "";
     const total = request.items.reduce((amount, item) => amount + Number(item.processingFee || 0) * Number(item.copies || 0), 0);
     const itemSummary = request.items.map((item) => `${item.docTypeName} × ${item.copies}`).join(", ");
+    const paymentError = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    const missingSchedule = request.items.some((item) => !item.scheduleId);
     return `<div class="modal-backdrop" data-action="backdrop"><div class="modal payment-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
-      <h2 id="modal-heading">Review Payment</h2><small>Request #${escapeHtml(request.requestId)} · ${escapeHtml(request.requester?.fullName || "")}</small>
-      <p>${escapeHtml(itemSummary)}</p>
+      <section class="payment-summary">
+        <h2 id="modal-heading">Review Payment</h2>
+        <small>Request #${escapeHtml(request.requestId)} · ${escapeHtml(request.requester?.fullName || "")}</small>
+        <p>${escapeHtml(itemSummary)}</p>
+        ${missingSchedule ? `<p class="payment-warning" role="status">At least one item has no saved claim schedule.</p>` : ""}
+        <label><b>Reason for rejection</b><textarea name="paymentReason" aria-label="Reason for rejection" placeholder="Required only when rejecting"></textarea></label>
+      </section>
       <div class="payment-details"><span>Method<b>${escapeHtml(request.paymentMethod || "")}</b></span><span>Reference no.<b>${escapeHtml(request.paymentRef || "In-person payment")}</b></span><span>Amount due<b>${formatCurrency(total)}</b></span><span>Submitted<b>${escapeHtml(request.dateFiled || "")}</b></span></div>
-      <label><b>Reasons for this review</b><textarea name="paymentReason"></textarea></label>
+      ${paymentError}
       <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="danger" data-action="payment-review" data-value="reject" data-request="${request.requestId}">Reject</button><button type="button" class="primary" data-action="payment-review" data-value="paid" data-request="${request.requestId}">Mark as Paid</button></footer>
     </div></div>`;
   }
@@ -618,7 +625,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && !(state.page === "request" && state.wizard)
+  const notice = state.notice && state.modal?.name !== "Review Payment" && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${notice}${pageView()}</section>${modalView()}</main>`;
@@ -1251,6 +1258,8 @@ app.addEventListener("click", async (event) => {
   } else if (action === "payment-review") {
     const reason = document.querySelector("[name='paymentReason']")?.value.trim() || "";
     let decisionSaved = false;
+    button.disabled = true;
+    button.textContent = "Saving...";
     try {
       await apiRequest("/api/payment-review", {
         method: "POST",
