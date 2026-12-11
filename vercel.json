@@ -1,6 +1,10 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/student-login", "destination": "/" },
+    { "source": "/admin-login", "destination": "/" }
+  ],
   "functions": {
     "api/*.js": {
       "maxDuration": 15

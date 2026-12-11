@@ -63,6 +63,22 @@ const state = {
   },
 };
 
+function loginRoleForPath() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/student-login") return "student";
+  if (path === "/admin-login") return "staff";
+  return "student";
+}
+
+function selectLoginPortal(portal) {
+  const role = portal === "student" || portal === "staff" ? portal : null;
+  const path = role === "student" ? "/student-login" : role === "staff" ? "/admin-login" : "/";
+  if (window.location.pathname !== path) window.history.pushState(null, "", path);
+  state.loginRole = role;
+  state.notice = "";
+  render();
+}
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
     "&": "&amp;",
@@ -99,31 +115,16 @@ function loginView() {
       <div class="login-tint"></div>
       <section class="login-wrap">
         <img class="ustp-logo" src="${assetUrl("9351a8069d56d06b.png")}" alt="USTP">
-        ${state.loginRole
-          ? `<form class="login-card" id="login-form">
-              <p class="login-portal-title">${state.loginRole === "staff" ? "ADMIN / STAFF LOGIN" : "STUDENT / ALUMNI LOGIN"}</p>
-              ${brand()}
-              ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
-              <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="University ID" name="identifier" placeholder="University ID" autocomplete="username" required></label>
-              <label class="login-field"><span class="field-icon">${assetIcon("ad48d1be35f371d0.png")}</span><input id="login-password" aria-label="Password" name="password" placeholder="Password" type="password" autocomplete="current-password" required>
-                <button type="button" data-action="toggle-password" aria-label="Show password" aria-pressed="false">${assetIcon("62c2b87dcb788df2.png")}</button>
-              </label>
-              <button class="login-submit" type="submit">Log In</button>
-              <button class="role-switch" type="button" data-action="select-portal">Back to portal selection</button>
-            </form>`
-          : `<div class="login-card portal-select">
-              ${brand()}
-              <h1>Choose your login portal</h1>
-              ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
-              <button class="portal-choice" type="button" data-action="select-portal" data-portal="student">
-                <strong>Student / Alumni Login</strong>
-                <span>For students and alumni requesting documents</span>
-              </button>
-              <button class="portal-choice admin" type="button" data-action="select-portal" data-portal="staff">
-                <strong>Admin / Staff Login</strong>
-                <span>For authorized administrators and registrar staff</span>
-              </button>
-            </div>`}
+        <form class="login-card" id="login-form">
+          ${brand()}
+          ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
+          <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="${state.loginRole === "staff" ? "Admin email" : "ID"}" name="identifier" placeholder="${state.loginRole === "staff" ? "Admin email" : "ID"}" autocomplete="username" required></label>
+          <label class="login-field"><span class="field-icon">${assetIcon("ad48d1be35f371d0.png")}</span><input id="login-password" aria-label="Password" name="password" placeholder="Password" type="password" autocomplete="current-password" required>
+            <button type="button" data-action="toggle-password" aria-label="Show password" aria-pressed="false">${assetIcon("62c2b87dcb788df2.png")}</button>
+          </label>
+          <button class="login-submit" type="submit">Log In</button>
+          <button class="role-switch" type="button" data-action="select-portal" data-portal="${state.loginRole === "staff" ? "student" : "staff"}">Switch to ${state.loginRole === "staff" ? "Student / Alumni" : "Staff / Admin"}</button>
+        </form>
       </section>
     </main>`;
 }
@@ -996,9 +997,7 @@ app.addEventListener("click", async (event) => {
     button.setAttribute("aria-label", visible ? "Hide password" : "Show password");
     button.setAttribute("aria-pressed", String(visible));
   } else if (action === "select-portal") {
-    state.loginRole = button.dataset.portal || null;
-    state.notice = "";
-    render();
+    selectLoginPortal(button.dataset.portal);
   } else if (action === "navigate") {
     state.page = button.dataset.page;
     state.wizard = false;
@@ -1140,7 +1139,8 @@ app.addEventListener("click", async (event) => {
         await apiRequest("/api/logout", { method: "POST" });
         state.user = null;
         state.role = null;
-        state.loginRole = null;
+        state.loginRole = "student";
+        window.history.replaceState(null, "", "/");
         state.page = "request";
         state.wizard = false;
         state.requests = [];
@@ -1249,6 +1249,13 @@ app.addEventListener("click", async (event) => {
   }
 });
 
+window.addEventListener("popstate", () => {
+  if (state.role) return;
+  state.loginRole = loginRoleForPath();
+  state.notice = "";
+  render();
+});
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.modal) {
     state.modal = null;
@@ -1256,6 +1263,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-state.loginRole = null;
+state.loginRole = loginRoleForPath();
 render();
 restoreSession();

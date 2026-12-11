@@ -5,6 +5,27 @@ import { readBody, requireMethod, sendError } from "./_http.js";
 
 const studentRoles = ["student", "alumni"];
 const staffRoles = ["staff", "admin"];
+const loginUserFields = `SELECT UserID, StudentID, FullName, Email, Role, AccountStatus, PasswordHash,
+                                FirstName, MiddleName, LastName, Suffix, Affiliation, YearGraduated,
+                                College, Degree, Course, YearLevel, RecordName, ContactNumber, Address
+                         FROM Users`;
+
+export async function findUserForLogin(pool, portal, identifier) {
+  const normalizedIdentifier = identifier.trim();
+  if (portal === "staff") {
+    const [rows] = await pool.execute(
+      `${loginUserFields} WHERE LOWER(Email) = ? LIMIT 1`,
+      [normalizedIdentifier.toLowerCase()],
+    );
+    return rows[0];
+  }
+
+  const [rows] = await pool.execute(
+    `${loginUserFields} WHERE StudentID = ? LIMIT 1`,
+    [normalizedIdentifier],
+  );
+  return rows[0];
+}
 
 export default async function handler(req, res) {
   if (!requireMethod(req, res, "POST")) return;
@@ -17,14 +38,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Choose a valid portal." });
     }
 
-    const [rows] = await getPool().execute(
-      `SELECT UserID, StudentID, FullName, Email, Role, AccountStatus, PasswordHash,
-              FirstName, MiddleName, LastName, Suffix, Affiliation, YearGraduated,
-              College, Degree, Course, YearLevel, RecordName, ContactNumber, Address
-       FROM Users WHERE StudentID = ? LIMIT 1`,
-      [identifier.trim()],
-    );
-    const user = rows[0];
+    const user = await findUserForLogin(getPool(), portal, identifier);
     if (!user || !(await bcrypt.compare(password, user.PasswordHash))) {
       return res.status(401).json({ error: "The sign-in details are not valid." });
     }
