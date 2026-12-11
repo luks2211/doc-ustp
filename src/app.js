@@ -59,8 +59,8 @@ const state = {
   logSearch: "",
   logs: [],
   calendars: {
-    schedule: { selectedDate: new Date(), scheduleId: null },
-    modal: { selectedDate: new Date(), scheduleId: null },
+    schedule: { selectedDate: new Date(), scheduleId: null, initialized: false },
+    modal: { selectedDate: new Date(), scheduleId: null, initialized: false },
   },
 };
 
@@ -330,10 +330,13 @@ function initializeCalendar(calendarId) {
     calendar.scheduleId = null;
     return;
   }
-  const sameDate = state.schedules.filter((slot) => slot.AvailableDate === dateKey(calendar.selectedDate));
-  if (!sameDate.length && !state.schedules.some((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId))) {
-    const first = state.schedules[0];
-    calendar.selectedDate = new Date(`${first.AvailableDate}T12:00:00`);
+  if (!calendar.initialized) {
+    const sameDate = state.schedules.some((slot) => slot.AvailableDate === dateKey(calendar.selectedDate));
+    if (!sameDate && !state.schedules.some((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId))) {
+      const first = state.schedules[0];
+      calendar.selectedDate = new Date(`${first.AvailableDate}T12:00:00`);
+    }
+    calendar.initialized = true;
   }
   const currentDate = dateKey(calendar.selectedDate);
   const daySlots = state.schedules.filter((slot) => slot.AvailableDate === currentDate);
@@ -1117,13 +1120,18 @@ app.addEventListener("click", async (event) => {
     const year = calendar.selectedDate.getFullYear();
     const month = Number(button.dataset.month);
     calendar.selectedDate = new Date(year, month, Math.min(day, new Date(year, month + 1, 0).getDate()));
+    calendar.initialized = true;
     render();
   } else if (action === "select-day") {
-    state.calendars[button.dataset.calendar].selectedDate = new Date(`${button.dataset.date}T12:00:00`);
+    const calendar = state.calendars[button.dataset.calendar];
+    calendar.selectedDate = new Date(`${button.dataset.date}T12:00:00`);
+    calendar.initialized = true;
     render();
   } else if (action === "shift-week") {
-    const date = state.calendars[button.dataset.calendar].selectedDate;
+    const calendar = state.calendars[button.dataset.calendar];
+    const date = calendar.selectedDate;
     date.setDate(date.getDate() + Number(button.dataset.offset));
+    calendar.initialized = true;
     render();
   } else if (action === "select-time") {
     state.calendars[button.dataset.calendar].scheduleId = Number(button.dataset.scheduleId);
