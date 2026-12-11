@@ -1,7 +1,12 @@
 export function sendError(res, error, status = 500) {
   console.error(error);
+  // Debugging aid: set DEBUG_ERRORS=true in Vercel to show the real message.
+  // Leave it unset (or false) for the final demo so database details stay private.
+  const showDetails = process.env.DEBUG_ERRORS === "true";
   return res.status(status).json({
-    error: status === 500 ? "The request could not be completed." : error.message,
+    error: status === 500 && !showDetails
+      ? "The request could not be completed."
+      : (error.sqlMessage || error.message),
   });
 }
 
