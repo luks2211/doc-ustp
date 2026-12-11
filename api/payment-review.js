@@ -3,6 +3,16 @@ import { requireUser } from "./_auth.js";
 import { readSlot } from "./_availability.js";
 import { cleanText, parseId, readBody, requireMethod, sendError } from "./_http.js";
 
+export function getPaidPaymentReference(paymentMethod, paymentRef) {
+  const reference = cleanText(paymentRef, 30);
+  if (reference) return reference;
+  if (String(paymentMethod).trim().toLowerCase() === "in person") return "In-person payment";
+
+  const error = new Error("A payment reference is required before marking this payment as paid.");
+  error.status = 409;
+  throw error;
+}
+
 export default async function handler(req, res) {
   const user = requireUser(req, res, ["staff", "admin"]);
   if (!user) return;
@@ -79,7 +89,7 @@ export default async function handler(req, res) {
   try {
     const result = await withTransaction(async (connection) => {
       const [requestRows] = await connection.execute(
-        "SELECT RequestID, PaymentStatus FROM Request WHERE RequestID = ? FOR UPDATE",
+        "SELECT RequestID, PaymentStatus, PaymentMethod, PaymentRef FROM Request WHERE RequestID = ? FOR UPDATE",
         [requestId],
       );
       if (!requestRows.length || !["Pending", "Unpaid"].includes(requestRows[0].PaymentStatus)) {
@@ -88,9 +98,12 @@ export default async function handler(req, res) {
         throw error;
       }
       const status = decision === "paid" ? "Paid" : "Rejected";
+      const paymentReference = decision === "paid"
+        ? getPaidPaymentReference(requestRows[0].PaymentMethod, requestRows[0].PaymentRef)
+        : null;
       await connection.execute(
-        "UPDATE Request SET PaymentStatus = ? WHERE RequestID = ?",
-        [status, requestId],
+        "UPDATE Request SET PaymentStatus = ?, PaymentRef = COALESCE(?, PaymentRef) WHERE RequestID = ?",
+        [status, paymentReference, requestId],
       );
 
       if (decision === "paid") {
