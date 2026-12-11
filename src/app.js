@@ -118,12 +118,12 @@ function loginView() {
         <form class="login-card" id="login-form">
           ${brand()}
           ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
-          <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="${state.loginRole === "staff" ? "Admin email" : "ID"}" name="identifier" placeholder="${state.loginRole === "staff" ? "Admin email" : "ID"}" autocomplete="username" required></label>
+          <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="ID" name="identifier" placeholder="ID" autocomplete="username" required></label>
           <label class="login-field"><span class="field-icon">${assetIcon("ad48d1be35f371d0.png")}</span><input id="login-password" aria-label="Password" name="password" placeholder="Password" type="password" autocomplete="current-password" required>
             <button type="button" data-action="toggle-password" aria-label="Show password" aria-pressed="false">${assetIcon("62c2b87dcb788df2.png")}</button>
           </label>
           <button class="login-submit" type="submit">Log In</button>
-          <button class="role-switch" type="button" data-action="select-portal" data-portal="${state.loginRole === "staff" ? "student" : "staff"}">Switch to ${state.loginRole === "staff" ? "Student / Alumni" : "Staff / Admin"}</button>
+          <button class="role-switch" type="button" data-action="switch-role">Switch to ${state.loginRole === "staff" ? "Student / Alumni" : "Staff / Admin"}</button>
         </form>
       </section>
     </main>`;
@@ -996,8 +996,9 @@ app.addEventListener("click", async (event) => {
     input.type = visible ? "text" : "password";
     button.setAttribute("aria-label", visible ? "Hide password" : "Show password");
     button.setAttribute("aria-pressed", String(visible));
-  } else if (action === "select-portal") {
-    selectLoginPortal(button.dataset.portal);
+  } else if (action === "switch-role") {
+    state.loginRole = state.loginRole === "staff" ? "student" : "staff";
+    render();
   } else if (action === "navigate") {
     state.page = button.dataset.page;
     state.wizard = false;
@@ -1140,7 +1141,6 @@ app.addEventListener("click", async (event) => {
         state.user = null;
         state.role = null;
         state.loginRole = "student";
-        window.history.replaceState(null, "", "/");
         state.page = "request";
         state.wizard = false;
         state.requests = [];
@@ -1263,6 +1263,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-state.loginRole = loginRoleForPath();
+state.loginRole = "student";
 render();
 restoreSession();
