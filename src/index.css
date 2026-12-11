@@ -1136,8 +1136,12 @@ h2 {
   text-align: center;
 }
 .help-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   align-self: center;
   text-align: center;
+  line-height: 1.2;
   text-decoration: none;
 }
 .faq {
