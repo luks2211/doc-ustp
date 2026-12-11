@@ -6,7 +6,8 @@ import { cleanText, parseId, readBody, requireMethod, sendError } from "./_http.
 export function getPaidPaymentReference(paymentMethod, paymentRef) {
   const reference = cleanText(paymentRef, 30);
   if (reference) return reference;
-  if (String(paymentMethod).trim().toLowerCase() === "in person") return "In-person payment";
+  // accepts "In Person", "in_person", "In-Person", "IN PERSON"
+  if (/^in[\s_-]*person$/i.test(String(paymentMethod ?? "").trim())) return "In-person payment";
 
   const error = new Error("A payment reference is required before marking this payment as paid.");
   error.status = 409;
@@ -136,12 +137,18 @@ export default async function handler(req, res) {
         }
       }
 
-      await connection.execute(
-        `INSERT INTO ActionLog
-           (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt)
-         VALUES (?, ?, 'Request', ?, 'Edit', ?, 'Approved', NOW())`,
-        [user.userId, user.role === "admin" ? user.userId : null, requestId, reason || `Payment ${status.toLowerCase()}.`],
-      );
+      // ActionLog rules (database): StaffID must be a Staff user, and a log row
+      // is 'Pending' with AdminID and ReviewedAt empty until an admin reviews it.
+      // So: staff actions are logged as Pending for the admin to review;
+      // an admin acting directly has no staff entry to review, so nothing is logged.
+      if (user.role === "staff") {
+        await connection.execute(
+          `INSERT INTO ActionLog
+             (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt)
+           VALUES (?, NULL, 'Request', ?, 'Edit', ?, 'Pending', NULL)`,
+          [user.userId, requestId, reason || `Payment ${status.toLowerCase()}.`],
+        );
+      }
       return { requestId, paymentStatus: status };
     });
     return res.status(200).json(result);
