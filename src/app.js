@@ -412,6 +412,7 @@ function reservationCard(reservation) {
     <div class="row-actions">
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
+      ${reservation.status === "Cancelled" && reservation.paid && !staff ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>` : ""}
     </div>
   </article>`;
 }
@@ -574,7 +575,7 @@ function modalView() {
   }
   if (name === "Schedule Window" || name === "Reservations Edit Window") {
     const title = name === "Reservations Edit Window" ? "Reschedule reservation" : "Select a schedule";
-    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${calendarView("student", "modal")}</div></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${name === "Reservations Edit Window" ? "<p>Pick a new slot. An administrator must approve the change before it takes effect.</p>" : ""}${calendarView("student", "modal")}</div></div>`;
   }
   if (name === "Review Payment") {
     const request = [...state.paymentRequests, ...state.requests].find((item) => Number(item.requestId) === Number(requestId));
@@ -1148,7 +1149,7 @@ app.addEventListener("click", async (event) => {
       } else {
         let rescheduled = false;
         try {
-          await apiRequest("/api/reservations", {
+          const result = await apiRequest("/api/reservations", {
             method: "POST",
             body: {
               action: "reschedule",
@@ -1156,7 +1157,9 @@ app.addEventListener("click", async (event) => {
               scheduleId,
             },
           });
-          state.notice = "Reservation rescheduled.";
+          state.notice = result?.pending
+            ? "Reschedule request sent to an administrator for approval."
+            : "Reservation rescheduled.";
           state.modal = null;
           rescheduled = true;
         } catch (error) {
