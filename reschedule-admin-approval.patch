@@ -1,0 +1,249 @@
+diff --git a/api/_reschedule.js b/api/_reschedule.js
+new file mode 100644
+index 0000000..cbf54ec
+--- /dev/null
++++ b/api/_reschedule.js
+@@ -0,0 +1,40 @@
++import { readSlot } from "./_availability.js";
++
++function fail(message, status) {
++  const error = new Error(message);
++  error.status = status;
++  return error;
++}
++
++// Moves an active reservation to a new schedule slot. Must run inside a transaction.
++export async function applyReschedule(connection, reservationId, scheduleId) {
++  const [rows] = await connection.execute(
++    `SELECT rv.ReservationID, rv.ScheduleID, rv.ReservationStatus, ri.RequestItemID, ri.DocTypeID, rq.PaymentStatus
++     FROM ReservationItem rv
++     JOIN RequestItem ri ON ri.RequestItemID = rv.RequestItemID
++     JOIN Request rq ON rq.RequestID = ri.RequestID
++     WHERE rv.ReservationID = ? FOR UPDATE`,
++    [reservationId],
++  );
++  const reservation = rows[0];
++  if (!reservation) throw fail("Reservation not found.", 404);
++  const wasCancelled = reservation.ReservationStatus === "Cancelled";
++  if (reservation.ReservationStatus !== "Reserved" && !wasCancelled) {
++    throw fail("Only active or cancelled reservations can be rescheduled.", 409);
++  }
++  if (wasCancelled && reservation.PaymentStatus !== "Paid") throw fail("Only paid requests can be rebooked.", 409);
++  if (!wasCancelled && scheduleId === Number(reservation.ScheduleID)) throw fail("Choose a different schedule slot.", 400);
++
++  const slot = await readSlot(connection, scheduleId);
++  if (!slot || slot.IsClosed || Number(slot.DocTypeID) !== Number(reservation.DocTypeID) || slot.SlotsLeft < 1) {
++    throw fail("That slot is unavailable for this document type.", 409);
++  }
++  await connection.execute(
++    "UPDATE ReservationItem SET ScheduleID = ?, ReservationStatus = 'Reserved' WHERE ReservationID = ?",
++    [scheduleId, reservationId],
++  );
++  await connection.execute(
++    "UPDATE RequestItem SET RequestedScheduleID = ?, ItemStatus = 'Ready for Claiming' WHERE RequestItemID = ?",
++    [scheduleId, reservation.RequestItemID],
++  );
++}
+diff --git a/api/logs.js b/api/logs.js
+index a2d034b..8a1d3f8 100644
+--- a/api/logs.js
++++ b/api/logs.js
+@@ -1,5 +1,6 @@
+ import { getPool, withTransaction } from "./_db.js";
+ import { requireUser } from "./_auth.js";
++import { applyReschedule } from "./_reschedule.js";
+ import { parseId, readBody, requireMethod, sendError } from "./_http.js";
+ 
+ export default async function handler(req, res) {
+@@ -62,6 +63,20 @@ export default async function handler(req, res) {
+         throw error;
+       }
+ 
++      if (decision === "Approved" && log.TargetType === "Request" && log.ActionData) {
++        const data = typeof log.ActionData === "string" ? JSON.parse(log.ActionData) : log.ActionData;
++        if (data?.type === "reschedule") {
++          const reservationId = parseId(data.reservationId);
++          const scheduleId = parseId(data.scheduleId);
++          if (!reservationId || !scheduleId) {
++            const error = new Error("The requested reschedule is invalid.");
++            error.status = 409;
++            throw error;
++          }
++          await applyReschedule(connection, reservationId, scheduleId);
++        }
++      }
++
+       if (decision === "Approved" && log.TargetType === "Schedule") {
+         const action = typeof log.ActionData === "string" ? JSON.parse(log.ActionData) : log.ActionData;
+         const scheduleId = parseId(action?.scheduleId);
+diff --git a/api/reservations.js b/api/reservations.js
+index db37fd1..a3282f5 100644
+--- a/api/reservations.js
++++ b/api/reservations.js
+@@ -1,7 +1,8 @@
+ import { getPool, withTransaction } from "./_db.js";
+ import { requireUser } from "./_auth.js";
+ import { readSlot } from "./_availability.js";
+-import { parseId, readBody, requireMethod, sendError } from "./_http.js";
++import { applyReschedule } from "./_reschedule.js";
++import { cleanText, parseId, readBody, requireMethod, sendError } from "./_http.js";
+ 
+ export default async function handler(req, res) {
+   const user = requireUser(req, res, ["student", "alumni", "staff", "admin"]);
+@@ -71,7 +72,7 @@ export default async function handler(req, res) {
+     const result = await withTransaction(async (connection) => {
+       const [rows] = await connection.execute(
+         `SELECT rv.ReservationID, rv.ScheduleID, rv.ReservationStatus, ri.RequestItemID,
+-                ri.DocTypeID, rq.RequesterID
++                ri.DocTypeID, rq.RequesterID, rq.RequestID, rq.PaymentStatus
+          FROM ReservationItem rv
+          JOIN RequestItem ri ON ri.RequestItemID = rv.RequestItemID
+          JOIN Request rq ON rq.RequestID = ri.RequestID
+@@ -90,7 +91,9 @@ export default async function handler(req, res) {
+         error.status = 403;
+         throw error;
+       }
+-      if (reservation.ReservationStatus !== "Reserved") {
++      const canChange = reservation.ReservationStatus === "Reserved"
++        || (body.action === "reschedule" && reservation.ReservationStatus === "Cancelled" && reservation.PaymentStatus === "Paid");
++      if (!canChange) {
+         const error = new Error("Only active reservations can be changed.");
+         error.status = 409;
+         throw error;
+@@ -108,7 +111,14 @@ export default async function handler(req, res) {
+         return { reservationId, status: "Cancelled" };
+       }
+ 
+-      if (scheduleId === Number(reservation.ScheduleID)) {
++      const isAdmin = user.role === "admin";
++      if (isAdmin) {
++        await applyReschedule(connection, reservationId, scheduleId);
++        return { reservationId, scheduleId, pending: false };
++      }
++
++      // Students, alumni and staff submit a request; an administrator approves it in Action Logs.
++      if (reservation.ReservationStatus === "Reserved" && scheduleId === Number(reservation.ScheduleID)) {
+         const error = new Error("Choose a different schedule slot.");
+         error.status = 400;
+         throw error;
+@@ -119,17 +129,33 @@ export default async function handler(req, res) {
+         error.status = 409;
+         throw error;
+       }
+-      await connection.execute(
+-        "UPDATE ReservationItem SET ScheduleID = ? WHERE ReservationID = ?",
+-        [scheduleId, reservationId],
++      const [pending] = await connection.execute(
++        `SELECT LogID FROM ActionLog
++         WHERE Status = 'Pending' AND TargetType = 'Request'
++           AND JSON_UNQUOTE(JSON_EXTRACT(ActionData, '$.type')) = 'reschedule'
++           AND JSON_EXTRACT(ActionData, '$.reservationId') = ?`,
++        [reservationId],
+       );
++      if (pending.length) {
++        const error = new Error("A reschedule request for this reservation is already waiting for admin approval.");
++        error.status = 409;
++        throw error;
++      }
++      const reason = cleanText(body.reason, 255) || "Reschedule requested";
+       await connection.execute(
+-        "UPDATE RequestItem SET RequestedScheduleID = ? WHERE RequestItemID = ?",
+-        [scheduleId, reservation.RequestItemID],
++        `INSERT INTO ActionLog
++           (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt, ActionData)
++         VALUES (?, NULL, 'Request', ?, 'Edit', ?, 'Pending', NULL, ?)`,
++        [
++          user.userId,
++          reservation.RequestID,
++          `Reschedule: ${reason}`.slice(0, 255),
++          JSON.stringify({ type: "reschedule", reservationId, scheduleId, fromScheduleId: Number(reservation.ScheduleID) }),
++        ],
+       );
+-      return { reservationId, scheduleId };
++      return { reservationId, scheduleId, pending: true };
+     });
+-    return res.status(200).json(result);
++    return res.status(result.pending ? 202 : 200).json(result);
+   } catch (error) {
+     return sendError(res, error, error.status || 500);
+   }
+diff --git a/src/app.js b/src/app.js
+index edb5ee9..19122bd 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -412,6 +412,7 @@ function reservationCard(reservation) {
+     <div class="row-actions">
+       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
+       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
++      ${reservation.status === "Cancelled" && reservation.paid && !staff ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>` : ""}
+     </div>
+   </article>`;
+ }
+@@ -574,7 +575,7 @@ function modalView() {
+   }
+   if (name === "Schedule Window" || name === "Reservations Edit Window") {
+     const title = name === "Reservations Edit Window" ? "Reschedule reservation" : "Select a schedule";
+-    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${calendarView("student", "modal")}</div></div>`;
++    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${name === "Reservations Edit Window" ? "<p>Pick a new slot. An administrator must approve the change before it takes effect.</p>" : ""}${calendarView("student", "modal")}</div></div>`;
+   }
+   if (name === "Review Payment") {
+     const request = [...state.paymentRequests, ...state.requests].find((item) => Number(item.requestId) === Number(requestId));
+@@ -1148,7 +1149,7 @@ app.addEventListener("click", async (event) => {
+       } else {
+         let rescheduled = false;
+         try {
+-          await apiRequest("/api/reservations", {
++          const result = await apiRequest("/api/reservations", {
+             method: "POST",
+             body: {
+               action: "reschedule",
+@@ -1156,7 +1157,9 @@ app.addEventListener("click", async (event) => {
+               scheduleId,
+             },
+           });
+-          state.notice = "Reservation rescheduled.";
++          state.notice = result?.pending
++            ? "Reschedule request sent to an administrator for approval."
++            : "Reservation rescheduled.";
+           state.modal = null;
+           rescheduled = true;
+         } catch (error) {
+diff --git a/tests/reschedule.test.js b/tests/reschedule.test.js
+new file mode 100644
+index 0000000..32ec090
+--- /dev/null
++++ b/tests/reschedule.test.js
+@@ -0,0 +1,33 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { applyReschedule } from "../api/_reschedule.js";
++
++function fakeConnection(handlers) {
++  const calls = [];
++  return {
++    calls,
++    async execute(sql, params) {
++      calls.push({ sql, params });
++      for (const [match, rows] of handlers) if (sql.includes(match)) return [rows];
++      return [[]];
++    },
++  };
++}
++
++test("reschedule rejects reservations that are not active", async () => {
++  const connection = fakeConnection([
++    ["FROM ReservationItem rv", [{ ReservationID: 1, ScheduleID: 5, ReservationStatus: "Archived", RequestItemID: 9, DocTypeID: 2 }]],
++  ]);
++  await assert.rejects(() => applyReschedule(connection, 1, 6), (e) => e.status === 409);
++});
++
++test("reschedule moves an active reservation to an open slot", async () => {
++  const connection = fakeConnection([
++    ["FROM ReservationItem rv", [{ ReservationID: 1, ScheduleID: 5, ReservationStatus: "Reserved", RequestItemID: 9, DocTypeID: 2 }]],
++    ["FROM Schedule WHERE", [{ ScheduleID: 6, DocTypeID: 2, MaxSlots: 5, IsClosed: 0 }]],
++    ["vw_ScheduleAvailability", [{ CurrentBookings: 1, SlotsLeft: 4 }]],
++    ["COUNT(*) AS PendingRequests", [{ PendingRequests: 0 }]],
++  ]);
++  await applyReschedule(connection, 1, 6);
++  assert.ok(connection.calls.some((c) => c.sql.startsWith("UPDATE ReservationItem SET ScheduleID") && c.params[0] === 6));
++});
