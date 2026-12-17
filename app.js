@@ -412,6 +412,7 @@ function reservationCard(reservation) {
     <div class="row-actions">
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
+      ${reservation.status === "Cancelled" && reservation.paid && !staff ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>` : ""}
     </div>
   </article>`;
 }
@@ -467,14 +468,15 @@ function reservationsPage() {
 function profilePage() {
   const tabs = ["Recent Activity", "Account Info", "Personal Info"];
   const user = state.profileData || state.user || {};
+  const hasStudentId = ["Student", "Alumni"].includes(user.Role) || ["student", "alumni"].includes(state.role);
   let body = "";
   if (state.profileTab === "Recent Activity") {
     body = `<table><thead><tr><th>Date and Time</th><th>Activities</th></tr></thead><tbody>${state.requests.map((request) => `<tr><td>${escapeHtml(request.dateFiled || "")}</td><td>Request #${escapeHtml(request.requestId)} · ${escapeHtml(request.paymentStatus)}</td></tr>`).join("") || `<tr><td colspan="2">No recent requests.</td></tr>`}</tbody></table>`;
   } else if (state.profileTab === "Account Info") {
     body = `<form class="info-form" id="profile-form">
-      ${state.role === "staff" ? "" : field("Student ID", "studentId", { value: user.StudentID || "", required: state.role === "student" })}
+      ${hasStudentId ? field("Student ID", "studentId", { value: user.StudentID || "", required: true }) : ""}
       <label class="field"><span>Email Address</span><input type="email" value="${escapeHtml(user.Email || "")}" readonly></label>
-      <button type="submit" class="primary">Save Changes</button>
+      ${hasStudentId ? `<button type="submit" class="primary">Save Changes</button>` : ""}
     </form>`;
   } else {
     body = `<form class="info-form" id="profile-form">
@@ -495,7 +497,7 @@ function profilePage() {
     </form>`;
   }
   return `<div class="profile page-scroll"><h1>Profile</h1><div class="profile-layout">
-    <aside class="profile-card"><div class="avatar"><span></span></div><strong>${escapeHtml(user.FullName || "")}</strong><em>${escapeHtml(user.Role || "")}</em><small>${state.role === "staff" ? "" : `${escapeHtml(user.StudentID || "")}<br>`}${escapeHtml(user.Email || "")}</small></aside>
+    <aside class="profile-card"><div class="avatar"><span></span></div><strong>${escapeHtml(user.FullName || "")}</strong><em>${escapeHtml(user.Role || "")}</em><small>${hasStudentId && user.StudentID ? `${escapeHtml(user.StudentID)}<br>` : ""}${escapeHtml(user.Email || "")}</small></aside>
     <div class="profile-data"><div class="tabs">${tabs.map((tab) => `<button type="button" class="${state.profileTab === tab ? "active" : ""}" data-action="profile-tab" data-value="${tab}">${tab}</button>`).join("")}</div><section>${body}</section></div>
   </div></div>`;
 }
@@ -574,7 +576,7 @@ function modalView() {
   }
   if (name === "Schedule Window" || name === "Reservations Edit Window") {
     const title = name === "Reservations Edit Window" ? "Reschedule reservation" : "Select a schedule";
-    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${calendarView("student", "modal")}</div></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${name === "Reservations Edit Window" ? "<p>Pick a new slot. An administrator must approve the change before it takes effect.</p>" : ""}${calendarView("student", "modal")}</div></div>`;
   }
   if (name === "Review Payment") {
     const request = [...state.paymentRequests, ...state.requests].find((item) => Number(item.requestId) === Number(requestId));
@@ -1148,7 +1150,7 @@ app.addEventListener("click", async (event) => {
       } else {
         let rescheduled = false;
         try {
-          await apiRequest("/api/reservations", {
+          const result = await apiRequest("/api/reservations", {
             method: "POST",
             body: {
               action: "reschedule",
@@ -1156,7 +1158,9 @@ app.addEventListener("click", async (event) => {
               scheduleId,
             },
           });
-          state.notice = "Reservation rescheduled.";
+          state.notice = result?.pending
+            ? "Reschedule request sent to an administrator for approval."
+            : "Reservation rescheduled.";
           state.modal = null;
           rescheduled = true;
         } catch (error) {
