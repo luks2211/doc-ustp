@@ -41,6 +41,8 @@ const state = {
   profileTab: "Recent Activity",
   profileData: null,
   accountDraft: {},
+  accounts: [],
+  accountSearch: "",
   modal: null,
   notice: "",
   missedDismissed: false,
@@ -495,7 +497,7 @@ function refundsPage() {
 }
 
 function profilePage() {
-  const tabs = ["Recent Activity", "Account Info", "Personal Info"];
+  const tabs = ["Recent Activity", "Account Info", "Personal Info", "Password"];
   const user = state.profileData || state.user || {};
   let body = "";
   if (state.profileTab === "Recent Activity") {
@@ -505,6 +507,14 @@ function profilePage() {
       ${state.role === "staff" ? "" : field("Student ID", "studentId", { value: user.StudentID || "", required: state.role === "student" })}
       <label class="field"><span>Email Address</span><input type="email" value="${escapeHtml(user.Email || "")}" readonly></label>
       <button type="submit" class="primary">Save Changes</button>
+    </form>`;
+  } else if (state.profileTab === "Password") {
+    body = `<form class="info-form" id="password-form">
+      <label class="field"><span>Current password</span><input name="currentPassword" type="password" autocomplete="current-password" required></label>
+      <label class="field"><span>New password (at least 8 characters)</span><input name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <label class="field"><span>Confirm new password</span><input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      ${state.notice ? `<p class="account-note" role="status">${escapeHtml(state.notice)}</p>` : ""}
+      <button type="submit" class="primary">Change Password</button>
     </form>`;
   } else {
     body = `<form class="info-form" id="profile-form">
@@ -567,6 +577,8 @@ function logsPage() {
 
 function accountsPage() {
   const draft = state.accountDraft;
+  const accountQuery = (state.accountSearch || "").trim().toLowerCase();
+  const visibleAccounts = (state.accounts || []).filter((row) => !accountQuery || `${row.FullName} ${row.Email} ${row.StudentID || ""} ${row.Role} ${row.AccountStatus}`.toLowerCase().includes(accountQuery));
   return `<div class="page-scroll account-page">
     <h1>Manage Accounts</h1>
     <p>Create an active account. Passwords are securely hashed before they are stored.</p>
@@ -583,6 +595,14 @@ function accountsPage() {
       <p class="account-note">Student IDs may be left blank for staff and admin accounts. Share initial passwords privately.</p>
       <button class="primary" type="submit">Create Account</button>
     </form>
+    <h2 class="account-list-title">All accounts</h2>
+    <input class="account-search" type="search" placeholder="Search name, email, ID or role" aria-label="Search accounts" data-search="accounts" value="${escapeHtml(state.accountSearch || "")}">
+    <div class="account-table"><div class="account-head"><b>NAME</b><b>EMAIL</b><b>ROLE</b><b>STATUS</b><b>ACTIONS</b></div>
+      ${visibleAccounts.map((row) => `<div class="account-row"><span>${escapeHtml(row.FullName)}${row.StudentID ? `<small>${escapeHtml(row.StudentID)}</small>` : ""}</span><span>${escapeHtml(row.Email)}</span><span>${escapeHtml(row.Role)}</span><em class="acct-${escapeHtml(String(row.AccountStatus).toLowerCase())}">${escapeHtml(row.AccountStatus)}</em><span class="account-actions">
+        <button type="button" class="outline" data-action="account-reset" data-user="${row.UserID}">Reset password</button>
+        ${Number(row.UserID) === Number(state.user?.UserID) ? "" : `<button type="button" class="outline" data-action="account-status" data-user="${row.UserID}" data-value="${row.AccountStatus === "Active" ? "Inactive" : "Active"}">${row.AccountStatus === "Active" ? "Deactivate" : "Activate"}</button>`}
+      </span></div>`).join("") || "<p>No accounts match your search.</p>"}
+    </div>
   </div>`;
 }
 
@@ -624,6 +644,18 @@ function modalView() {
       <div class="payment-details"><span>Method<b>${escapeHtml(request.paymentMethod || "")}</b></span><span>Reference no.<b>${escapeHtml(request.paymentRef || "In-person payment")}</b></span><span>Amount due<b>${formatCurrency(total)}</b></span><span>Submitted<b>${escapeHtml(request.dateFiled || "")}</b></span></div>
       ${paymentError}
       <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="danger" data-action="payment-review" data-value="reject" data-request="${request.requestId}">Reject</button><button type="button" class="primary" data-action="payment-review" data-value="paid" data-request="${request.requestId}">Mark as Paid</button></footer>
+    </div></div>`;
+  }
+  if (name === "Reset Password") {
+    const target = (state.accounts || []).find((row) => Number(row.UserID) === Number(state.modal.userId));
+    if (!target) return "";
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal action-modal refund-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Reset password</h2>
+      <p>Set a new temporary password for <b>${escapeHtml(target.FullName)}</b>. Share it privately and ask them to change it from their Profile.</p>
+      <label class="field"><span>New password (at least 8 characters)</span><input name="resetPassword" type="text" autocomplete="off" minlength="8" maxlength="72"></label>
+      ${error}
+      <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="account-reset-save" data-user="${target.UserID}">Save password</button></footer>
     </div></div>`;
   }
   if (name === "Refund Request") {
@@ -707,7 +739,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
+  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
@@ -770,6 +802,8 @@ async function loadPageData(page = state.page) {
     state.requests = requests;
   } else if (page === "logs") {
     state.logs = await apiRequest("/api/logs");
+  } else if (page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") {
+    state.accounts = await apiRequest("/api/users");
   }
   if (state.role === "student" && page !== "reservations") {
     // Keeps the "you did not claim" notice and sidebar badge current on every page.
@@ -898,6 +932,13 @@ app.addEventListener("input", (event) => {
     const replacement = app.querySelector("[data-search='logs']");
     replacement.focus();
     replacement.setSelectionRange(cursor, cursor);
+  } else if (target.matches("[data-search='accounts']")) {
+    state.accountSearch = target.value;
+    const cursor = target.selectionStart;
+    render();
+    const replacement = app.querySelector("[data-search='accounts']");
+    replacement.focus();
+    replacement.setSelectionRange(cursor, cursor);
   } else if (target.matches("[data-search='help']")) {
     state.helpSearch = target.value;
     const cursor = target.selectionStart;
@@ -1008,6 +1049,24 @@ app.addEventListener("submit", async (event) => {
       const result = await apiRequest("/api/users", { method: "POST", body: account });
       state.notice = `Account created for ${result.user.FullName}. Share the initial password privately.`;
       state.accountDraft = {};
+      state.accounts = await apiRequest("/api/users").catch(() => state.accounts);
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+    return;
+  }
+  if (event.target.id === "password-form") {
+    const data = new FormData(event.target);
+    const newPassword = String(data.get("newPassword") || "");
+    if (newPassword !== String(data.get("confirmPassword") || "")) {
+      state.notice = "The new passwords do not match.";
+      render();
+      return;
+    }
+    try {
+      await apiRequest("/api/profile", { method: "POST", body: { currentPassword: data.get("currentPassword"), newPassword } });
+      state.notice = "Your password was changed.";
     } catch (error) {
       state.notice = error.message;
     }
@@ -1446,6 +1505,35 @@ app.addEventListener("click", async (event) => {
     render();
   } else if (action === "profile-tab") {
     state.profileTab = button.dataset.value;
+    state.notice = "";
+    render();
+  } else if (action === "account-status") {
+    try {
+      await apiRequest("/api/users", { method: "PATCH", body: { action: "status", userId: Number(button.dataset.user), status: button.dataset.value } });
+      state.accounts = await apiRequest("/api/users");
+      state.notice = `Account ${button.dataset.value === "Active" ? "activated" : "deactivated"}.`;
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+  } else if (action === "account-reset") {
+    state.notice = "";
+    state.modal = { name: "Reset Password", userId: Number(button.dataset.user) };
+    render();
+  } else if (action === "account-reset-save") {
+    const password = document.querySelector("[name='resetPassword']")?.value || "";
+    if (password.length < 8) {
+      state.notice = "Password must be at least 8 characters.";
+      render();
+      return;
+    }
+    try {
+      await apiRequest("/api/users", { method: "PATCH", body: { action: "password", userId: Number(button.dataset.user), password } });
+      state.modal = null;
+      state.notice = "Password reset. Share it privately with the user.";
+    } catch (error) {
+      state.notice = error.message;
+    }
     render();
   } else if (action === "profile-photo") {
     state.modal = { name: "Photo upload is not connected in this preview." };

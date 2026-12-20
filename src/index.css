@@ -2440,3 +2440,18 @@ h1 {
   gap: 6px;
   margin: 10px 0;
 }
+
+/* Account list (admin) */
+.account-list-title { margin: 28px 0 10px; color: #1a2456; }
+.account-search { max-width: 360px; width: 100%; margin-bottom: 12px; padding: 10px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; }
+.account-table { display: grid; gap: 6px; max-width: 1100px; }
+.account-head, .account-row { display: grid; grid-template-columns: 1.4fr 1.6fr .7fr .7fr 1.6fr; gap: 12px; align-items: center; padding: 10px 14px; }
+.account-head { font-size: .78rem; color: #5b6478; letter-spacing: .04em; }
+.account-row { background: #f6f7fb; border-radius: 10px; }
+.account-row small { display: block; color: #5b6478; }
+.account-row em { font-style: normal; font-weight: 700; }
+.account-row em.acct-active { color: #1b7a43; }
+.account-row em.acct-inactive { color: #b3261e; }
+.account-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-actions button { padding: 6px 10px; font-size: .85rem; }
+@media (max-width: 800px) { .account-head { display: none; } .account-row { grid-template-columns: 1fr; } }

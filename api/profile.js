@@ -1,5 +1,7 @@
+import bcrypt from "bcryptjs";
 import { getPool } from "./_db.js";
 import { requireUser } from "./_auth.js";
+import { validateNewPassword } from "./users.js";
 import { cleanText, readBody, requireMethod, sendError } from "./_http.js";
 
 const PROFILE_QUERY = `SELECT UserID, StudentID, FullName, Email, Role, AccountStatus,
@@ -16,6 +18,28 @@ export default async function handler(req, res) {
       const [rows] = await getPool().execute(PROFILE_QUERY, [session.userId]);
       if (!rows.length) return res.status(404).json({ error: "Account not found." });
       return res.status(200).json({ user: rows[0] });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  }
+  if (req.method === "POST") {
+    const { currentPassword, newPassword } = readBody(req);
+    const problem = validateNewPassword(newPassword);
+    if (typeof currentPassword !== "string" || !currentPassword) {
+      return res.status(400).json({ error: "Enter your current password." });
+    }
+    if (problem) return res.status(400).json({ error: problem });
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ error: "Choose a password different from the current one." });
+    }
+    try {
+      const [rows] = await getPool().execute("SELECT PasswordHash FROM Users WHERE UserID = ? AND AccountStatus = 'Active'", [session.userId]);
+      if (!rows.length || !(await bcrypt.compare(currentPassword, rows[0].PasswordHash))) {
+        return res.status(403).json({ error: "Your current password is not correct." });
+      }
+      const hash = await bcrypt.hash(newPassword, 12);
+      await getPool().execute("UPDATE Users SET PasswordHash = ? WHERE UserID = ?", [hash, session.userId]);
+      return res.status(200).json({ ok: true });
     } catch (error) {
       return sendError(res, error);
     }
