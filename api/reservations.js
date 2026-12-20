@@ -2,6 +2,7 @@ import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
 import { readSlot } from "./_availability.js";
 import { parseId, readBody, requireMethod, sendError } from "./_http.js";
+import { isMissed, manilaToday } from "./_dates.js";
 
 export default async function handler(req, res) {
   const user = requireUser(req, res, ["student", "alumni", "staff", "admin"]);
@@ -28,6 +29,7 @@ export default async function handler(req, res) {
          ORDER BY s.AvailableDate, s.SlotStart, rv.ReservationID DESC`,
         params,
       );
+      const today = manilaToday();
       return res.status(200).json(rows.map((row) => ({
         id: row.ReservationID,
         reservationId: row.ReservationID,
@@ -36,6 +38,7 @@ export default async function handler(req, res) {
         scheduleId: row.ScheduleID,
         status: row.ReservationStatus,
         archived: row.ReservationStatus === "Archived",
+        missed: isMissed(row.ReservationStatus, row.AvailableDate, today),
         paid: row.PaymentStatus === "Paid",
         paymentMethod: row.PaymentMethod,
         paymentRef: row.PaymentRef,

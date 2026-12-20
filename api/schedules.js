@@ -1,6 +1,7 @@
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
 import { cleanText, parseId, readBody, requireMethod, sendError } from "./_http.js";
+import { manilaToday } from "./_dates.js";
 
 export default async function handler(req, res) {
   const user = requireUser(req, res);
@@ -22,7 +23,11 @@ export default async function handler(req, res) {
         clauses.push("a.DocTypeID = ?");
         params.push(docTypeId);
       }
-      if (!includeClosed) clauses.push("s.IsClosed = 0 AND a.SlotsLeft > 0");
+      if (!includeClosed) {
+        // Requesters can only pick slots that are still ahead (also used when rescheduling a missed claim).
+        clauses.push("s.IsClosed = 0 AND a.SlotsLeft > 0 AND a.AvailableDate >= ?");
+        params.push(manilaToday());
+      }
       const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
       const [rows] = await getPool().execute(
         `SELECT a.ScheduleID, a.DocTypeID, d.DocTypeName, a.AvailableDate,
