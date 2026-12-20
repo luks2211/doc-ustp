@@ -370,7 +370,7 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
     const isClosed = Boolean(Number(slot.IsClosed));
     const isFull = Number(slot.SlotsLeft) <= 0;
     return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}<small>${role === "staff" ? `${slot.CurrentBookings}/${slot.MaxSlots}${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
-  }).join("") || `<p class="empty-list">No schedule slots for this date.</p>`;
+  }).join("") || `<p class="empty-list">${state.schedules.length ? "No schedule slots for this date." : "No open claim slots right now. The registrar has not released new dates yet, please check again later."}</p>`;
   const isClosed = selectedSlot ? Boolean(Number(selectedSlot.IsClosed)) : true;
   const count = !selectedSlot ? "No slot selected" : isClosed ? "Slot closed" : role === "staff"
     ? `${selectedSlot.CurrentBookings} of ${selectedSlot.MaxSlots} booked`
@@ -1211,18 +1211,20 @@ app.addEventListener("click", async (event) => {
   } else if (action === "open-modal") {
     state.notice = "";
     if (button.dataset.name === "Reservations Edit Window") {
+      const reservation = state.reservations.find((item) => item.id === Number(button.dataset.reservation));
       try {
-        state.schedules = await apiRequest("/api/schedules");
+        // Only slots for the same document type can be used to reschedule it.
+        const filter = reservation?.docTypeId ? `?docTypeId=${reservation.docTypeId}` : "";
+        state.schedules = await apiRequest(`/api/schedules${filter}`);
       } catch (error) {
         state.notice = error.message;
         render();
         return;
       }
-      const reservation = state.reservations.find((item) => item.id === Number(button.dataset.reservation));
-      state.calendars.modal.selectedDate = reservation?.date
-        ? new Date(`${reservation.date}T12:00:00`)
-        : new Date();
+      // Start from today and jump to the first date that really has a slot.
+      state.calendars.modal.selectedDate = new Date();
       state.calendars.modal.scheduleId = null;
+      state.calendars.modal.initialized = false;
       initializeCalendar("modal");
     }
     state.modal = {
