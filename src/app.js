@@ -43,6 +43,7 @@ const state = {
   accountDraft: {},
   modal: null,
   notice: "",
+  missedDismissed: false,
   requestNumber: "",
   draft: {},
   records: [],
@@ -143,7 +144,7 @@ function sidebar() {
       ${brand()}
       <div class="side-rule"></div>
       <nav aria-label="Main navigation">
-        ${links.map(([page, label, icon]) => `<button type="button" class="${state.page === page ? "active" : ""}" data-action="navigate" data-page="${page}"><span class="nav-icon">${assetIcon(icon)}</span>${label}</button>`).join("")}
+        ${links.map(([page, label, icon]) => `<button type="button" class="${state.page === page ? "active" : ""}" data-action="navigate" data-page="${page}"><span class="nav-icon">${assetIcon(icon)}</span>${label}${page === "reservations" && missedReservations().length ? `<span class="nav-dot" aria-label="${missedReservations().length} unclaimed">${missedReservations().length}</span>` : ""}</button>`).join("")}
       </nav>
       <div class="side-rule lower"></div>
       ${state.role === "student" ? `<button type="button" class="side-action${state.page === "help" ? " active" : ""}" data-action="navigate" data-page="help"><span class="nav-icon">${assetIcon("85eed9daf79b9b65.png")}</span>Help</button>` : ""}
@@ -404,15 +405,14 @@ function reservationCard(reservation) {
     ? formatDate(new Date(`${reservation.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric", year: "numeric" })
     : "Date unavailable";
   const staff = state.role === "staff";
-  return `<article class="reservation-card${reservation.archived ? " archived" : ""}" data-reservation="${reservation.id}">
+  return `<article class="reservation-card${reservation.archived ? " archived" : ""}${reservation.missed ? " missed" : ""}" data-reservation="${reservation.id}">
     <div><small>${escapeHtml(reservation.docTypeName || "Document")} × ${escapeHtml(reservation.copies || 1)}</small>
       <b>${staff ? `${escapeHtml(reservation.fullName || "Requester")} · ${escapeHtml(reservation.studentId || "")}` : date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
       <small>${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
-    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status)}</span></div>
+    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}</div>
     <div class="row-actions">
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
-      ${reservation.status === "Cancelled" && reservation.paid && !staff ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>` : ""}
     </div>
   </article>`;
 }
@@ -453,7 +453,7 @@ function reservationsPage() {
   const pendingRequests = (staff ? state.paymentRequests : state.requests)
     .filter((request) => ["Pending", "Unpaid"].includes(request.paymentStatus));
   const nextClaim = state.reservations
-    .filter((reservation) => reservation.status === "Reserved")
+    .filter((reservation) => reservation.status === "Reserved" && !reservation.missed)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0];
   return `<div class="page-scroll reservations"><h1>Reservations</h1>
     ${!staff ? `<div class="next-claim"><small>NEXT CLAIM</small><strong>${nextClaim ? formatDate(new Date(`${nextClaim.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric" }) : "No active claim"}</strong><span>${nextClaim ? formatSlotTime(nextClaim.time) : "Submit a request to book a slot"}</span><em>${nextClaim ? escapeHtml(nextClaim.status) : "—"}</em></div>` : `<div class="mini-calendar"><b>Select Date <span>- ${formatDate(state.reservationDate, { month: "long", year: "numeric" })}</span></b><div>${miniCalendar}</div></div>`}
@@ -468,15 +468,14 @@ function reservationsPage() {
 function profilePage() {
   const tabs = ["Recent Activity", "Account Info", "Personal Info"];
   const user = state.profileData || state.user || {};
-  const hasStudentId = ["Student", "Alumni"].includes(user.Role) || ["student", "alumni"].includes(state.role);
   let body = "";
   if (state.profileTab === "Recent Activity") {
     body = `<table><thead><tr><th>Date and Time</th><th>Activities</th></tr></thead><tbody>${state.requests.map((request) => `<tr><td>${escapeHtml(request.dateFiled || "")}</td><td>Request #${escapeHtml(request.requestId)} · ${escapeHtml(request.paymentStatus)}</td></tr>`).join("") || `<tr><td colspan="2">No recent requests.</td></tr>`}</tbody></table>`;
   } else if (state.profileTab === "Account Info") {
     body = `<form class="info-form" id="profile-form">
-      ${hasStudentId ? field("Student ID", "studentId", { value: user.StudentID || "", required: true }) : ""}
+      ${state.role === "staff" ? "" : field("Student ID", "studentId", { value: user.StudentID || "", required: state.role === "student" })}
       <label class="field"><span>Email Address</span><input type="email" value="${escapeHtml(user.Email || "")}" readonly></label>
-      ${hasStudentId ? `<button type="submit" class="primary">Save Changes</button>` : ""}
+      <button type="submit" class="primary">Save Changes</button>
     </form>`;
   } else {
     body = `<form class="info-form" id="profile-form">
@@ -497,7 +496,7 @@ function profilePage() {
     </form>`;
   }
   return `<div class="profile page-scroll"><h1>Profile</h1><div class="profile-layout">
-    <aside class="profile-card"><div class="avatar"><span></span></div><strong>${escapeHtml(user.FullName || "")}</strong><em>${escapeHtml(user.Role || "")}</em><small>${hasStudentId && user.StudentID ? `${escapeHtml(user.StudentID)}<br>` : ""}${escapeHtml(user.Email || "")}</small></aside>
+    <aside class="profile-card"><div class="avatar"><span></span></div><strong>${escapeHtml(user.FullName || "")}</strong><em>${escapeHtml(user.Role || "")}</em><small>${state.role === "staff" ? "" : `${escapeHtml(user.StudentID || "")}<br>`}${escapeHtml(user.Email || "")}</small></aside>
     <div class="profile-data"><div class="tabs">${tabs.map((tab) => `<button type="button" class="${state.profileTab === tab ? "active" : ""}" data-action="profile-tab" data-value="${tab}">${tab}</button>`).join("")}</div><section>${body}</section></div>
   </div></div>`;
 }
@@ -576,7 +575,7 @@ function modalView() {
   }
   if (name === "Schedule Window" || name === "Reservations Edit Window") {
     const title = name === "Reservations Edit Window" ? "Reschedule reservation" : "Select a schedule";
-    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${name === "Reservations Edit Window" ? "<p>Pick a new slot. An administrator must approve the change before it takes effect.</p>" : ""}${calendarView("student", "modal")}</div></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal schedule-modal" role="dialog" aria-modal="true" aria-label="${title}"><button type="button" class="modal-x" data-action="close-modal" aria-label="Close">×</button><h2>${title}</h2>${calendarView("student", "modal")}</div></div>`;
   }
   if (name === "Review Payment") {
     const request = [...state.paymentRequests, ...state.requests].find((item) => Number(item.requestId) === Number(requestId));
@@ -625,6 +624,25 @@ function pageView() {
   return requestHome();
 }
 
+function missedReservations() {
+  return state.role === "student" ? state.reservations.filter((reservation) => reservation.missed) : [];
+}
+
+function missedAlert() {
+  const missed = missedReservations();
+  if (!missed.length || state.missedDismissed) return "";
+  const describe = (reservation) => `${escapeHtml(reservation.docTypeName || "document")} (${escapeHtml(formatDate(new Date(`${reservation.date}T12:00:00`), { month: "short", day: "numeric" }))})`;
+  const list = missed.slice(0, 3).map(describe).join(", ") + (missed.length > 3 ? `, and ${missed.length - 3} more` : "");
+  return `<div class="missed-alert" role="alert">
+    <div><strong>${missed.length === 1 ? "You did not claim your document." : `You did not claim ${missed.length} documents.`}</strong>
+      <span>${list}. Please reschedule to choose a new claim slot.</span></div>
+    <div class="missed-actions">
+      <button type="button" class="primary" data-action="navigate" data-page="reservations">Reschedule</button>
+      <button type="button" class="outline" data-action="dismiss-missed">Dismiss</button>
+    </div>
+  </div>`;
+}
+
 function render() {
   if (!state.role) {
     app.innerHTML = loginView();
@@ -633,7 +651,7 @@ function render() {
   const notice = state.notice && state.modal?.name !== "Review Payment" && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
-  app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${notice}${pageView()}</section>${modalView()}</main>`;
+  app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
 }
 
 async function apiRequest(path, options = {}) {
@@ -690,6 +708,14 @@ async function loadPageData(page = state.page) {
     state.requests = requests;
   } else if (page === "logs") {
     state.logs = await apiRequest("/api/logs");
+  }
+  if (state.role === "student" && page !== "reservations") {
+    // Keeps the "you did not claim" notice and sidebar badge current on every page.
+    try {
+      state.reservations = await apiRequest("/api/reservations");
+    } catch {
+      /* the notice is optional; never block the page */
+    }
   }
 }
 
@@ -1066,6 +1092,9 @@ app.addEventListener("click", async (event) => {
     button.setAttribute("aria-pressed", String(visible));
   } else if (action === "switch-role") {
     selectLoginPortal(state.loginRole === "staff" ? "student" : "staff");
+  } else if (action === "dismiss-missed") {
+    state.missedDismissed = true;
+    render();
   } else if (action === "navigate") {
     state.page = button.dataset.page;
     state.wizard = false;
@@ -1150,7 +1179,7 @@ app.addEventListener("click", async (event) => {
       } else {
         let rescheduled = false;
         try {
-          const result = await apiRequest("/api/reservations", {
+          await apiRequest("/api/reservations", {
             method: "POST",
             body: {
               action: "reschedule",
@@ -1158,9 +1187,7 @@ app.addEventListener("click", async (event) => {
               scheduleId,
             },
           });
-          state.notice = result?.pending
-            ? "Reschedule request sent to an administrator for approval."
-            : "Reservation rescheduled.";
+          state.notice = "Reservation rescheduled.";
           state.modal = null;
           rescheduled = true;
         } catch (error) {
