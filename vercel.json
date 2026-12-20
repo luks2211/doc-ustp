@@ -2,6 +2,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/api/health", "destination": "/api/me?health=1" },
     { "source": "/student-login", "destination": "/" },
     { "source": "/admin-login", "destination": "/" }
   ],

@@ -4,6 +4,15 @@ import { requireMethod, sendError } from "./_http.js";
 
 export default async function handler(req, res) {
   if (!requireMethod(req, res, "GET")) return;
+  // /api/health is rewritten here (vercel.json) to stay under the Hobby plan's 12-function limit.
+  if (req.query?.health !== undefined) {
+    try {
+      await getPool().query("SELECT 1");
+      return res.status(200).json({ ok: true });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  }
   const session = readSession(req);
   if (!session) return res.status(401).json({ error: "Please sign in to continue." });
   try {
