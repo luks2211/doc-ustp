@@ -44,6 +44,8 @@ const state = {
   modal: null,
   notice: "",
   missedDismissed: false,
+  refunds: [],
+  refundFilter: "All",
   requestNumber: "",
   draft: {},
   records: [],
@@ -137,7 +139,7 @@ function sidebar() {
   const links = state.role === "student"
     ? studentNav
     : isAdmin
-      ? [...staffNav, ["accounts", "Accounts", "b36150c398756307.png"]]
+      ? [...staffNav, ["refunds", "Refunds", "8360917b2a9c2969.png"], ["accounts", "Accounts", "b36150c398756307.png"]]
       : staffNav;
   return `
     <aside class="sidebar">
@@ -409,10 +411,11 @@ function reservationCard(reservation) {
     <div><small>${escapeHtml(reservation.docTypeName || "Document")} × ${escapeHtml(reservation.copies || 1)}</small>
       <b>${staff ? `${escapeHtml(reservation.fullName || "Requester")} · ${escapeHtml(reservation.studentId || "")}` : date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
       <small>${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
-    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}</div>
+    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
     <div class="row-actions">
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
+      ${!staff && reservation.refundable ? `<button type="button" class="primary" data-action="open-refund-request" data-item="${reservation.requestItemId}">Request refund</button>` : ""}
     </div>
   </article>`;
 }
@@ -462,7 +465,33 @@ function reservationsPage() {
       ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}</button>`).join("")}
     </div>
     <div class="reservation-list">${visible.length ? visible.map(reservationCard).join("") : "<p>No reservations match your search.</p>"}</div>
+    ${!staff && state.refunds.length ? `<section class="reservation-list refund-list"><h2>My refund requests</h2>${state.refunds.map(refundCard).join("")}</section>` : ""}
   </div>`;
+}
+
+function refundCard(refund) {
+  const note = refund.status === "Rejected" ? refund.adminNote : refund.status === "Approved" ? `Refund reference: ${refund.refundRef}` : "Waiting for the admin to review it.";
+  return `<article class="reservation-card refund-card">
+    <div><small>Request #${escapeHtml(refund.requestId)} · ${escapeHtml(refund.requestedAt || "")}</small>
+      <b>${escapeHtml(refund.docTypeName)} × ${escapeHtml(refund.copies)} · ${formatCurrency(refund.amount)}</b>
+      <small>${escapeHtml(refund.reason)}</small>
+      <small>${escapeHtml(note || "")}</small></div>
+    <div class="badges"><span class="refund-badge ${escapeHtml(refund.status.toLowerCase())}">${escapeHtml(refund.status)}</span></div>
+  </article>`;
+}
+
+function refundsPage() {
+  const filters = ["All", "Pending", "Approved", "Rejected"];
+  const visible = state.refunds.filter((row) => state.refundFilter === "All" || row.status === state.refundFilter);
+  const pending = state.refunds.filter((row) => row.status === "Pending").length;
+  return `<div class="logs page-scroll"><h1>Refunds</h1>
+    <p>${pending ? `${pending} refund request${pending === 1 ? " is" : "s are"} waiting for your decision.` : "No refund requests are waiting."}</p>
+    <div class="log-tools"><div>${filters.map((filter) => `<button type="button" class="${state.refundFilter === filter ? "selected" : ""}" data-action="refund-filter" data-value="${filter}">${filter}</button>`).join("")}</div></div>
+    <div class="log-table"><div class="log-head"><b>REQUESTER</b><b>DOCUMENT</b><b>AMOUNT</b><b>REASON</b><b>DATE</b><b>DECISION</b></div>
+    ${visible.map((row) => `<div class="log-row"><span><i>${escapeHtml(String(row.fullName || "S").slice(0, 1))}</i>${escapeHtml(row.fullName || "Requester")}</span><b>${escapeHtml(row.docTypeName)} × ${escapeHtml(row.copies)}</b><b>${formatCurrency(row.amount)}</b><span>${escapeHtml(row.reason)}</span><span>${escapeHtml(row.requestedAt || "")}</span><span>
+      ${row.status === "Pending" ? `<button type="button" class="primary" data-action="open-refund-review" data-refund="${row.refundId}">Review</button>` : `<em class="${escapeHtml(row.status.toLowerCase())}">${escapeHtml(row.status)}</em>`}
+    </span></div>`).join("") || "<p>No refund requests match.</p>"}
+    </div></div>`;
 }
 
 function profilePage() {
@@ -597,6 +626,35 @@ function modalView() {
       <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="danger" data-action="payment-review" data-value="reject" data-request="${request.requestId}">Reject</button><button type="button" class="primary" data-action="payment-review" data-value="paid" data-request="${request.requestId}">Mark as Paid</button></footer>
     </div></div>`;
   }
+  if (name === "Refund Request") {
+    const item = state.reservations.find((row) => Number(row.requestItemId) === Number(state.modal.requestItemId));
+    if (!item) return "";
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal action-modal refund-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Request a refund</h2>
+      <dl><dt>Document</dt><dd>${escapeHtml(item.docTypeName)} × ${escapeHtml(item.copies)}</dd><dt>Request</dt><dd>#${escapeHtml(item.requestId)}</dd><dt>Refund amount</dt><dd><b>${formatCurrency(item.refundAmount)}</b></dd></dl>
+      <label class="field"><span>Why do you want a refund?</span><textarea name="refundReason" maxlength="255" placeholder="Tell the registrar the reason"></textarea></label>
+      <p>The admin reviews your request. If it is approved, you get the full amount back using the way you paid.</p>
+      ${error}
+      <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="refund-submit" data-item="${escapeHtml(item.requestItemId)}">Send request</button></footer>
+    </div></div>`;
+  }
+  if (name === "Refund Review") {
+    const refund = state.refunds.find((row) => Number(row.refundId) === Number(state.modal.refundId));
+    if (!refund) return "";
+    const gcash = /gcash/i.test(refund.paymentMethod || "");
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal action-modal refund-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Review refund</h2>
+      <dl><dt>Requester</dt><dd>${escapeHtml(refund.fullName || "")}</dd><dt>Document</dt><dd>${escapeHtml(refund.docTypeName)} × ${escapeHtml(refund.copies)} (Request #${escapeHtml(refund.requestId)})</dd>
+        <dt>Paid with</dt><dd>${escapeHtml(refund.paymentMethod || "")} · ${escapeHtml(refund.paymentRef || "")}</dd><dt>Refund amount</dt><dd><b>${formatCurrency(refund.amount)}</b></dd></dl>
+      <b>Reason of the requester</b><div class="reason">${escapeHtml(refund.reason)}</div>
+      <label class="field"><span>${gcash ? "GCash refund reference no. (required to approve)" : "Refund reference (optional, cash refund at the registrar)"}</span><input name="refundRef" maxlength="60"></label>
+      <label class="field"><span>Note to the requester (required to reject)</span><textarea name="refundNote" maxlength="255"></textarea></label>
+      ${error}
+      <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="danger" data-action="refund-decide" data-value="Rejected" data-refund="${escapeHtml(refund.refundId)}">Reject</button><button type="button" class="primary" data-action="refund-decide" data-value="Approved" data-refund="${escapeHtml(refund.refundId)}">Approve refund</button></footer>
+    </div></div>`;
+  }
   if (["Approve?", "Reject?"].includes(name)) {
     const log = state.logs.find((item) => Number(item.logId) === Number(logId));
     const confirmLabel = name === "Approve?" ? "Approve" : name === "Reject?" ? "Reject" : "Confirm";
@@ -620,6 +678,7 @@ function pageView() {
   if (state.page === "profile") return profilePage();
   if (state.page === "help") return helpPage();
   if (state.page === "logs") return logsPage();
+  if (state.page === "refunds" && String(state.user?.Role).toLowerCase() === "admin") return refundsPage();
   if (state.page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") return accountsPage();
   return requestHome();
 }
@@ -648,7 +707,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && state.modal?.name !== "Review Payment" && !(state.page === "request" && state.wizard)
+  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
@@ -698,6 +757,9 @@ async function loadPageData(page = state.page) {
     state.reservations = reservations;
     state.requests = requests;
     state.paymentRequests = state.role === "staff" ? await apiRequest("/api/payment-review") : [];
+    state.refunds = state.role === "student" ? await apiRequest("/api/refunds").catch(() => []) : [];
+  } else if (page === "refunds") {
+    state.refunds = await apiRequest("/api/refunds");
   } else if (page === "profile") {
     const [profile, requests] = await Promise.all([
       apiRequest("/api/profile"),
@@ -1295,6 +1357,58 @@ app.addEventListener("click", async (event) => {
       }
     }
     state.modal = null;
+    render();
+  } else if (action === "open-refund-request") {
+    state.notice = "";
+    state.modal = { name: "Refund Request", requestItemId: Number(button.dataset.item) };
+    render();
+  } else if (action === "open-refund-review") {
+    state.notice = "";
+    state.modal = { name: "Refund Review", refundId: Number(button.dataset.refund) };
+    render();
+  } else if (action === "refund-filter") {
+    state.refundFilter = button.dataset.value;
+    render();
+  } else if (action === "refund-submit") {
+    const reason = document.querySelector("[name='refundReason']")?.value.trim() || "";
+    if (reason.length < 5) {
+      state.notice = "Tell the registrar why you are asking for a refund.";
+      render();
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Sending...";
+    try {
+      await apiRequest("/api/refunds", { method: "POST", body: { action: "request", requestItemId: Number(button.dataset.item), reason } });
+      state.modal = null;
+      state.notice = "Refund request sent. The admin will review it.";
+      try {
+        await loadPageData("reservations");
+      } catch (error) {
+        state.notice += ` The list could not be refreshed: ${error.message}`;
+      }
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+  } else if (action === "refund-decide") {
+    const decision = button.dataset.value;
+    const note = document.querySelector("[name='refundNote']")?.value.trim() || "";
+    const reference = document.querySelector("[name='refundRef']")?.value.trim() || "";
+    button.disabled = true;
+    button.textContent = "Saving...";
+    try {
+      await apiRequest("/api/refunds", { method: "POST", body: { action: "decide", refundId: Number(button.dataset.refund), decision, note, reference } });
+      state.modal = null;
+      state.notice = `Refund ${decision.toLowerCase()}.`;
+      try {
+        await loadPageData("refunds");
+      } catch (error) {
+        state.notice += ` The list could not be refreshed: ${error.message}`;
+      }
+    } catch (error) {
+      state.notice = error.message;
+    }
     render();
   } else if (action === "payment-review") {
     const reason = document.querySelector("[name='paymentReason']")?.value.trim() || "";

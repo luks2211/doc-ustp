@@ -2401,3 +2401,42 @@ h1 {
     align-items: stretch;
   }
 }
+
+/* Refunds */
+.badges .refund-badge {
+  background: #e8eefc;
+  color: #1b2a4a;
+}
+.badges .refund-badge.approved {
+  background: #d7f5e3;
+  color: #14673a;
+}
+.badges .refund-badge.rejected {
+  background: #ffe1e1;
+  color: #b42318;
+}
+.badges .refund-badge.pending {
+  background: #fff1cf;
+  color: #8a5a00;
+}
+.refund-card {
+  min-height: 0;
+  border-color: #d5dcf0;
+}
+.refund-list h2 {
+  margin: 24px 0 8px;
+}
+.refund-modal textarea,
+.refund-modal input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.refund-modal textarea {
+  min-height: 84px;
+}
+.refund-modal .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}

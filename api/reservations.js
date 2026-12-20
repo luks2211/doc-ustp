@@ -13,11 +13,11 @@ export default async function handler(req, res) {
       const isStaff = ["staff", "admin"].includes(user.role);
       const where = isStaff ? "" : "WHERE rq.RequesterID = ?";
       const params = isStaff ? [] : [user.userId];
-      const [rows] = await getPool().execute(
-        `SELECT rv.ReservationID, rv.RequestItemID, rv.ScheduleID, rv.ReservationStatus,
+      const query = (refundColumn) => `SELECT rv.ReservationID, rv.RequestItemID, rv.ScheduleID, rv.ReservationStatus,
                 s.AvailableDate, s.SlotStart,
                 ri.DocTypeID, dt.DocTypeName, ri.Copies, ri.Purpose, ri.ItemStatus,
                 rq.RequestID, rq.PaymentStatus, rq.PaymentMethod, rq.PaymentRef,
+                dt.ProcessingFee, ${refundColumn} AS RefundStatus,
                 u.UserID AS RequesterID, u.StudentID, u.FullName, u.Email
          FROM ReservationItem rv
          JOIN RequestItem ri ON ri.RequestItemID = rv.RequestItemID
@@ -26,9 +26,18 @@ export default async function handler(req, res) {
          JOIN DocumentType dt ON dt.DocTypeID = ri.DocTypeID
          JOIN Schedule s ON s.ScheduleID = rv.ScheduleID
          ${where}
-         ORDER BY s.AvailableDate, s.SlotStart, rv.ReservationID DESC`,
-        params,
-      );
+         ORDER BY s.AvailableDate, s.SlotStart, rv.ReservationID DESC`;
+      let rows;
+      try {
+        [rows] = await getPool().execute(
+          query("(SELECT rf.Status FROM Refund rf WHERE rf.RequestItemID = rv.RequestItemID ORDER BY rf.RefundID DESC LIMIT 1)"),
+          params,
+        );
+      } catch (error) {
+        // The Refund table is created by migration 003; keep the page working until it is run.
+        if (error.errno !== 1146) throw error;
+        [rows] = await getPool().execute(query("NULL"), params);
+      }
       const today = manilaToday();
       return res.status(200).json(rows.map((row) => ({
         id: row.ReservationID,
@@ -49,6 +58,10 @@ export default async function handler(req, res) {
         copies: row.Copies,
         purpose: row.Purpose,
         itemStatus: row.ItemStatus,
+        refundStatus: row.RefundStatus || null,
+        refundAmount: Math.round(Number(row.ProcessingFee) * Number(row.Copies) * 100) / 100,
+        refundable: row.ReservationStatus === "Cancelled" && row.ItemStatus === "Cancelled"
+          && row.PaymentStatus === "Paid" && (!row.RefundStatus || row.RefundStatus === "Rejected"),
         requesterId: row.RequesterID,
         studentId: row.StudentID,
         fullName: row.FullName,
