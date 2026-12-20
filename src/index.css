@@ -2345,3 +2345,59 @@ h1 {
   }
 }
 
+
+/* Missed (unclaimed) reservation notice for students and alumni */
+.missed-alert {
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  border: 2px solid #f4b223;
+  border-left-width: 8px;
+  border-radius: 10px;
+  background: #fff7e0;
+  color: #1b2a4a;
+}
+.missed-alert > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.missed-alert span {
+  color: #55527c;
+}
+.missed-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.nav-dot {
+  margin-left: 8px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #e5484d;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.reservation-card.missed {
+  border-color: #f4b223;
+  background: #fff7e0;
+}
+.badges .missed-badge {
+  background: #e5484d;
+  color: #fff;
+}
+@media (max-width: 700px) {
+  .missed-alert {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
