@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DocUSTP Deadline Demo</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--text:#14193a;--muted:#5b6285;--navy:#1f2760;--gold:#f5b81c;--line:#dfe3f0;--red:#b3261e;--redbg:#fdecea;--green:#14663a;--greenbg:#d9f2e3;--amber:#7a5b00;--amberbg:#fff3cd;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1330;--card:#171c44;--text:#eef0ff;--muted:#a3a9d0;--navy:#8e9bff;--line:#2b3166;--red:#ff9a93;--redbg:#3b1a1c;--green:#7fe0a8;--greenbg:#16372a;--amber:#ffd666;--amberbg:#3a3013}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 Roboto,system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 16px 40px}
+h1{margin:0 0 4px;font-size:1.5rem}h1 b{color:var(--gold)}
+p.sub{margin:0 0 16px;color:var(--muted)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+label{font-weight:600;font-size:.9rem}
+input[type=date],select{padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+button{font:inherit;cursor:pointer;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 14px;font-weight:600}
+button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) button.on{color:#0f1330}}
+.strip{display:flex;gap:6px;overflow-x:auto;padding:8px 0}
+.day{flex:0 0 auto;min-width:64px;text-align:center;padding:8px 6px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+.day small{display:block;color:var(--muted)}
+.day.claim{border-color:var(--gold);border-width:2px}
+.day.today{background:var(--navy);color:#fff}
+.day.today small{color:#dfe3ff}
+.alert{border-radius:12px;padding:12px 14px;margin-bottom:12px;background:var(--redbg);color:var(--red);border:1px solid var(--red)}
+.alert.info{background:var(--amberbg);color:var(--amber);border-color:var(--amber)}
+.alert.ok{background:var(--greenbg);color:var(--green);border-color:var(--green)}
+.card{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:12px;padding:14px}
+.card.missed{border-color:var(--red)}
+.card small{color:var(--muted);display:block}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.8rem;font-weight:700;background:var(--line);margin-right:6px}
+.badge.red{background:var(--redbg);color:var(--red)}.badge.green{background:var(--greenbg);color:var(--green)}.badge.amber{background:var(--amberbg);color:var(--amber)}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.acts button.p{background:var(--gold);border-color:var(--gold);color:#1a1a1a}
+.rule{font-family:ui-monospace,Menlo,monospace;font-size:.85rem;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;overflow-x:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Doc<b>USTP</b> deadline demo</h1>
+<p class="sub"><a href="/" style="color:inherit">← Back to DocUSTP</a><br>Pretend it is a different day and see what happens to a reservation when the claim date is met or missed.</p>
+
+<section class="panel">
+<div class="row">
+<label for="claim">Claim date</label><input type="date" id="claim" value="2026-12-18">
+<label for="today">Pretend today is</label><input type="date" id="today" value="2026-12-17">
+<label for="state">Reservation</label>
+<select id="state">
+<option value="Reserved">Reserved (paid, not yet claimed)</option>
+<option value="Claimed">Claimed (admin confirmed)</option>
+<option value="Cancelled">Cancelled</option>
+<option value="Refunded">Refunded</option>
+</select>
+</div>
+<div class="row" style="margin-top:10px">
+<button data-jump="-3">−3 days</button><button data-jump="-1">−1 day</button><button data-jump="0" id="onDay">Jump to claim day</button><button data-jump="1">+1 day</button><button data-jump="3">+3 days</button>
+</div>
+<div class="strip" id="strip" aria-label="Timeline"></div>
+</section>
+
+<div class="tabs" role="tablist">
+<button class="on" data-view="student" role="tab">Student sees</button>
+<button data-view="admin" role="tab">Admin sees</button>
+</div>
+
+<section class="panel" id="out"></section>
+
+<section class="panel">
+<b>The rule the app uses</b>
+<div class="rule">missed = status is "Reserved" AND claim date &lt; today (Asia/Manila)</div>
+<p class="sub" style="margin:8px 0 0">So the claim day itself is still safe. The reservation only turns "Not claimed" the next day, and only if the admin has not confirmed the claim.</p>
+</section>
+</main>
+<script>
+// Mirrors isMissed() in api/_dates.js: missed = status "Reserved" AND claim date < today (Asia/Manila).
+// If that rule changes in the API, update the `missed` line in render() below.
+const $=id=>document.getElementById(id);
+let view="student";
+const fmt=d=>new Date(d+"T12:00:00").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
+const add=(d,n)=>{const x=new Date(d+"T12:00:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10)};
+function render(){
+  const claim=$("claim").value,today=$("today").value,st=$("state").value;
+  if(!claim||!today)return;
+  const diff=Math.round((new Date(claim+"T12:00:00")-new Date(today+"T12:00:00"))/864e5);
+  const missed=st==="Reserved"&&claim<today;
+  // timeline
+  let strip="";
+  for(let i=-3;i<=4;i++){const d=add(claim,i);strip+=`<div class="day${d===claim?" claim":""}${d===today?" today":""}"><small>${i===0?"Claim day":i<0?Math.abs(i)+"d before":i+"d after"}</small>${fmt(d)}</div>`}
+  $("strip").innerHTML=strip;
+  let when=diff>0?`${diff} day${diff>1?"s":""} until the claim date`:diff===0?"Today is the claim day":`${-diff} day${diff<-1?"s":""} past the claim date`;
+  let alertHtml="",badges="",acts="";
+  if(view==="student"){
+    if(st==="Reserved"&&!missed){
+      badges=`<span class="badge">Reserved</span>`;
+      alertHtml=diff===0?`<div class="alert info"><b>Claim your document today.</b> After today it will be marked as not claimed.</div>`:diff<=1?`<div class="alert info"><b>Reminder:</b> your claim date is tomorrow.</div>`:"";
+      acts=`<button class="p">Reschedule</button><button>Cancel</button><button>Request Refund</button>`;
+    }else if(missed){
+      badges=`<span class="badge">Reserved</span><span class="badge red">Not claimed</span>`;
+      alertHtml=`<div class="alert"><b>You did not claim your document.</b> Please reschedule to choose a new claim slot.<div class="acts" style="margin-top:8px"><button class="p">Reschedule</button><button>Dismiss</button></div></div>`;
+      acts=`<button class="p">Reschedule</button><button>Request Refund</button>`;
+    }else if(st==="Claimed"){badges=`<span class="badge green">Claimed</span>`;alertHtml=`<div class="alert ok">The admin confirmed you picked this up. It is archived and no longer counts as missed.</div>`}
+    else if(st==="Cancelled"){badges=`<span class="badge">Cancelled</span>`;acts=`<button class="p">Reschedule</button>`;alertHtml=`<div class="alert info">Cancelled reservations never turn into "Not claimed". A paid one can be rescheduled with admin approval.</div>`}
+    else{badges=`<span class="badge">Cancelled</span><span class="badge green">Refunded</span>`;alertHtml=`<div class="alert ok">The admin confirmed your refund and released the claim slot.</div>`}
+  }else{
+    if(st==="Reserved"){
+      badges=`<span class="badge">Reserved</span><span class="badge amber">Paid · GCash</span>${missed?'<span class="badge red">Not claimed</span>':""}`;
+      acts=`<button class="p">Confirm Claimed</button><button>Review Refund</button>`;
+      alertHtml=missed?`<div class="alert info">The student missed the date. The admin can still confirm a late claim, approve a refund, or approve the student's reschedule request in Action Logs.</div>`:`<div class="alert info">When the student picks up the document, press <b>Confirm Claimed</b>. That stops it from ever turning into "Not claimed".</div>`;
+    }else if(st==="Claimed"){badges=`<span class="badge green">Claimed</span>`;alertHtml=`<div class="alert ok">Archived. A claimed request cannot be refunded.</div>`}
+    else if(st==="Cancelled"){badges=`<span class="badge">Cancelled</span>`;alertHtml=`<div class="alert info">Nothing to confirm. A reschedule request would appear in Action Logs.</div>`}
+    else{badges=`<span class="badge">Cancelled</span><span class="badge green">Refunded</span>`;alertHtml=`<div class="alert ok">Refund confirmed. Send the money outside the app (for GCash).</div>`}
+  }
+  $("out").innerHTML=`<p class="sub" style="margin-top:0"><b>${fmt(today)}</b> · ${when}</p>${alertHtml}
+  <div class="card${missed&&view==="student"?" missed":""}"><div><small>Certificate of Good Moral × 1</small><b>${fmt(claim)} · 10:00 AM</b><small>Request #13</small><div style="margin-top:6px">${badges}</div></div><div class="acts">${acts}</div></div>`;
+}
+document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>{const n=+b.dataset.jump;$("today").value=b.id==="onDay"?$("claim").value:add($("today").value,n);render()});
+document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{view=b.dataset.view;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("on",x===b));render()});
+["claim","today","state"].forEach(id=>$(id).addEventListener("input",render));
+render();
+</script>
+</body>
+</html>
