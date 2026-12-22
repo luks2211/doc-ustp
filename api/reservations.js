@@ -75,7 +75,7 @@ export default async function handler(req, res) {
   if (!requireMethod(req, res, "POST")) return;
   const body = readBody(req);
   const reservationId = parseId(body.reservationId);
-  if (!reservationId || !["cancel", "reschedule"].includes(body.action)) {
+  if (!reservationId || !["cancel", "reschedule", "release"].includes(body.action)) {
     return res.status(400).json({ error: "Choose a valid reservation action." });
   }
   const scheduleId = body.action === "reschedule" ? parseId(body.scheduleId) : null;
@@ -106,10 +106,23 @@ export default async function handler(req, res) {
         error.status = 403;
         throw error;
       }
+      if (body.action === "release" && !isStaff) {
+        const error = new Error("Only registrar staff can release documents.");
+        error.status = 403;
+        throw error;
+      }
       if (reservation.ReservationStatus !== "Reserved") {
         const error = new Error("Only active reservations can be changed.");
         error.status = 409;
         throw error;
+      }
+
+      if (body.action === "release") {
+        await connection.execute(
+          "UPDATE ReservationItem SET ReservationStatus = 'Claimed' WHERE ReservationID = ?",
+          [reservationId],
+        );
+        return { reservationId, status: "Claimed" };
       }
 
       if (body.action === "cancel") {
