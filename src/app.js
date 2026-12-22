@@ -42,6 +42,7 @@ const state = {
   profileData: null,
   accountDraft: {},
   accounts: [],
+  docForm: {},
   accountSearch: "",
   modal: null,
   notice: "",
@@ -141,7 +142,7 @@ function sidebar() {
   const links = state.role === "student"
     ? studentNav
     : isAdmin
-      ? [...staffNav, ["refunds", "Refunds", "8360917b2a9c2969.png"], ["accounts", "Accounts", "b36150c398756307.png"]]
+      ? [...staffNav, ["refunds", "Refunds", "8360917b2a9c2969.png"], ["documents", "Documents", "b36150c398756307.png"], ["accounts", "Accounts", "b36150c398756307.png"]]
       : staffNav;
   return `
     <aside class="sidebar">
@@ -575,6 +576,24 @@ function logsPage() {
   </div></div>`;
 }
 
+function documentsPage() {
+  return `<div class="page-scroll account-page doc-page">
+    <h1>Document Types &amp; Fees</h1>
+    <p>Add, rename or re-price the documents students can request. The fee is charged per copy.</p>
+    <form class="info-form account-form" id="doctype-form">
+      ${field("Document name", "docName", { required: true })}
+      ${field("Fee per copy (PHP)", "docFee", { type: "number", required: true })}
+      <label class="field wide"><span>Requirements (shown to students)</span><input name="docRequirements" maxlength="255"></label>
+      <button class="primary" type="submit">Add Document Type</button>
+    </form>
+    <div class="account-table doc-table"><div class="doc-head"><b>DOCUMENT</b><b>REQUIREMENTS</b><b>FEE / COPY</b><b>ACTIONS</b></div>
+      ${state.documentTypes.map((row) => `<div class="doc-row"><span>${escapeHtml(row.DocTypeName)}</span><span>${escapeHtml(row.Requirements || "—")}</span><b>${formatCurrency(row.ProcessingFee)}</b><span class="account-actions">
+        <button type="button" class="outline" data-action="doc-edit" data-id="${row.DocTypeID}">Edit</button>
+        <button type="button" class="outline" data-action="doc-delete" data-id="${row.DocTypeID}">Delete</button></span></div>`).join("") || "<p>No document types yet.</p>"}
+    </div>
+  </div>`;
+}
+
 function accountsPage() {
   const draft = state.accountDraft;
   const accountQuery = (state.accountSearch || "").trim().toLowerCase();
@@ -646,6 +665,20 @@ function modalView() {
       <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="danger" data-action="payment-review" data-value="reject" data-request="${request.requestId}">Reject</button><button type="button" class="primary" data-action="payment-review" data-value="paid" data-request="${request.requestId}">Mark as Paid</button></footer>
     </div></div>`;
   }
+  if (name === "Edit Document") {
+    const row = state.documentTypes.find((item) => Number(item.DocTypeID) === Number(state.modal.docTypeId));
+    if (!row) return "";
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal action-modal refund-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Edit document type</h2>
+      <label class="field"><span>Document name</span><input name="editName" maxlength="80" value="${escapeHtml(row.DocTypeName)}"></label>
+      <label class="field"><span>Fee per copy (PHP)</span><input name="editFee" type="number" min="0" step="0.01" value="${escapeHtml(row.ProcessingFee)}"></label>
+      <label class="field"><span>Requirements</span><textarea name="editReq" maxlength="255">${escapeHtml(row.Requirements || "")}</textarea></label>
+      <p>New fees apply to future requests. Requests already filed are priced at the current fee when shown.</p>
+      ${error}
+      <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="doc-save" data-id="${row.DocTypeID}">Save changes</button></footer>
+    </div></div>`;
+  }
   if (name === "Reset Password") {
     const target = (state.accounts || []).find((row) => Number(row.UserID) === Number(state.modal.userId));
     if (!target) return "";
@@ -711,6 +744,7 @@ function pageView() {
   if (state.page === "help") return helpPage();
   if (state.page === "logs") return logsPage();
   if (state.page === "refunds" && String(state.user?.Role).toLowerCase() === "admin") return refundsPage();
+  if (state.page === "documents" && String(state.user?.Role).toLowerCase() === "admin") return documentsPage();
   if (state.page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") return accountsPage();
   return requestHome();
 }
@@ -739,7 +773,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
+  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Edit Document"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
@@ -802,6 +836,8 @@ async function loadPageData(page = state.page) {
     state.requests = requests;
   } else if (page === "logs") {
     state.logs = await apiRequest("/api/logs");
+  } else if (page === "documents" && String(state.user?.Role).toLowerCase() === "admin") {
+    state.documentTypes = await apiRequest("/api/doctypes");
   } else if (page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") {
     state.accounts = await apiRequest("/api/users");
   }
@@ -1056,6 +1092,18 @@ app.addEventListener("submit", async (event) => {
     render();
     return;
   }
+  if (event.target.id === "doctype-form") {
+    const data = new FormData(event.target);
+    try {
+      await apiRequest("/api/doctypes", { method: "POST", body: { DocTypeName: data.get("docName"), ProcessingFee: data.get("docFee"), Requirements: data.get("docRequirements") } });
+      state.documentTypes = await apiRequest("/api/doctypes");
+      state.notice = "Document type added.";
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+    return;
+  }
   if (event.target.id === "password-form") {
     const data = new FormData(event.target);
     const newPassword = String(data.get("newPassword") || "");
@@ -1290,7 +1338,8 @@ app.addEventListener("click", async (event) => {
     render();
   } else if (action === "schedule-continue") {
     state.notice = "";
-    if (state.role === "staff") {
+    const reschedulingReservation = button.dataset.calendar === "modal" && state.modal?.reservationId;
+    if (state.role === "staff" && !reschedulingReservation) {
       const selectedSlot = state.schedules.find((slot) => Number(slot.ScheduleID) === Number(state.calendars.schedule.scheduleId));
       if (selectedSlot) state.modal = { name: "Schedule Edit Window", scheduleId: selectedSlot.ScheduleID };
     } else if (button.dataset.calendar === "modal" && state.modal?.reservationId) {
@@ -1512,6 +1561,32 @@ app.addEventListener("click", async (event) => {
       await apiRequest("/api/users", { method: "PATCH", body: { action: "status", userId: Number(button.dataset.user), status: button.dataset.value } });
       state.accounts = await apiRequest("/api/users");
       state.notice = `Account ${button.dataset.value === "Active" ? "activated" : "deactivated"}.`;
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+  } else if (action === "doc-edit") {
+    state.notice = "";
+    state.modal = { name: "Edit Document", docTypeId: Number(button.dataset.id) };
+    render();
+  } else if (action === "doc-save") {
+    const get = (n) => document.querySelector(`[name='${n}']`)?.value ?? "";
+    try {
+      await apiRequest("/api/doctypes", { method: "PATCH", body: { DocTypeID: Number(button.dataset.id), DocTypeName: get("editName"), ProcessingFee: get("editFee"), Requirements: get("editReq") } });
+      state.documentTypes = await apiRequest("/api/doctypes");
+      state.modal = null;
+      state.notice = "Document type updated.";
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+  } else if (action === "doc-delete") {
+    const row = state.documentTypes.find((item) => Number(item.DocTypeID) === Number(button.dataset.id));
+    if (!window.confirm(`Delete "${row?.DocTypeName}"? This cannot be undone.`)) return;
+    try {
+      await apiRequest("/api/doctypes", { method: "DELETE", body: { DocTypeID: Number(button.dataset.id) } });
+      state.documentTypes = await apiRequest("/api/doctypes");
+      state.notice = "Document type deleted.";
     } catch (error) {
       state.notice = error.message;
     }
