@@ -376,7 +376,8 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
     const selected = date.toDateString() === selectedDate.toDateString();
     const dateValue = dateKey(date);
     const hasSlots = schedules.some((slot) => slot.AvailableDate === dateValue);
-    return `<button type="button" class="${selected ? "selected" : ""}" data-action="select-day" data-calendar="${calendarId}" data-date="${dateValue}"${role === "student" && !hasSlots ? " disabled" : ""}><small>${formatDate(date, { weekday: "short" }).toUpperCase()}</small><strong>${date.getDate()}</strong></button>`;
+    const dayBooked = schedules.filter((slot) => slot.AvailableDate === dateValue).reduce((sum, slot) => sum + Number(slot.CurrentBookings || 0), 0);
+    return `<button type="button" class="${selected ? "selected" : ""}" data-action="select-day" data-calendar="${calendarId}" data-date="${dateValue}"${role === "student" && !hasSlots ? " disabled" : ""}><small>${formatDate(date, { weekday: "short" }).toUpperCase()}</small><strong>${date.getDate()}</strong>${role === "staff" && calendarId === "schedule" ? `<em class="day-count">${dayBooked} booked</em>` : ""}</button>`;
   }).join("");
   const monthButtons = months.map((name, index) => `<button type="button" class="${month === index ? "selected" : ""}" data-action="select-month" data-calendar="${calendarId}" data-month="${index}">${name}</button>`).join("");
   const daySlots = schedules.filter((slot) => slot.AvailableDate === dateKey(selectedDate));
@@ -385,7 +386,7 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
     const selected = Number(slot.ScheduleID) === Number(calendar.scheduleId);
     const isClosed = Boolean(Number(slot.IsClosed));
     const isFull = Number(slot.SlotsLeft) <= 0;
-    return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}${calendarId === "schedule" && !state.scheduleDocType ? `<small>${escapeHtml(slot.DocTypeName || "")}</small>` : ""}<small>${role === "staff" ? `${slot.CurrentBookings}/${slot.MaxSlots}${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
+    return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}${calendarId === "schedule" && !state.scheduleDocType ? `<small>${escapeHtml(slot.DocTypeName || "")}</small>` : ""}<small>${role === "staff" ? `${slot.CurrentBookings} of ${slot.MaxSlots} booked${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
   }).join("") || `<p class="empty-list">${schedules.length ? "No schedule slots for this date." : "No open claim slots right now. The registrar has not released new dates yet, please check again later."}</p>`;
   const isClosed = selectedSlot ? Boolean(Number(selectedSlot.IsClosed)) : true;
   const count = !selectedSlot ? "No slot selected" : isClosed ? "Slot closed" : role === "staff"
@@ -431,8 +432,8 @@ function reservationCard(reservation) {
   const staff = state.role === "staff";
   return `<article class="reservation-card${reservation.archived ? " archived" : ""}${reservation.missed ? " missed" : ""}" data-reservation="${reservation.id}">
     <div><small>${escapeHtml(reservation.docTypeName || "Document")} × ${escapeHtml(reservation.copies || 1)}</small>
-      <b>${staff ? `${escapeHtml(reservation.fullName || "Requester")} · ${escapeHtml(reservation.studentId || "")}` : date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
-      <small>${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
+      <b>${date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
+      <small>${staff ? `${escapeHtml([reservation.fullName || "Requester", reservation.studentId].filter(Boolean).join(" · "))} · ` : ""}${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
     <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
     <div class="row-actions">
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>

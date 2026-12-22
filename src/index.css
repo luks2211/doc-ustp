@@ -2468,3 +2468,7 @@ h1 {
 .schedule-filter { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-weight: 600; color: #1a2456; }
 .schedule-filter select { padding: 9px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; min-width: 260px; background: #fff; }
 .times button { height: auto; min-height: 56px; padding-top: 6px; padding-bottom: 6px; }
+
+/* booked counts */
+.days .day-count { display: block; font-style: normal; font-size: 11px; font-weight: 600; color: #5b6478; margin-top: 2px; }
+.days .selected .day-count { color: #fff; }
