@@ -2472,3 +2472,7 @@ h1 {
 /* booked counts */
 .days .day-count { display: block; font-style: normal; font-size: 11px; font-weight: 600; color: #5b6478; margin-top: 2px; }
 .days .selected .day-count { color: #fff; }
+
+/* reservations: date filter note */
+.mini-calendar .date-filter-note { margin: 10px 0 0; color: #5b6478; font-size: .9rem; }
+.mini-calendar .link-button { background: none; border: 0; padding: 0; color: #1a56c4; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }

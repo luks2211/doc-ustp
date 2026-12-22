@@ -61,6 +61,7 @@ const state = {
   reservationsFilter: "All",
   reservationSearch: "",
   reservationDate: new Date(),
+  reservationDateFilter: null, // "YYYY-MM-DD" while a day is picked in the reservations strip
   reservations: [],
   logFilter: "All",
   logSearch: "",
@@ -466,15 +467,16 @@ function reservationsPage() {
   const visible = state.reservations.filter((reservation) => {
     const matchesSearch = !query || `${reservation.docTypeName} ${reservation.purpose} ${reservation.fullName} ${reservation.requestId} ${reservation.status}`.toLowerCase().includes(query);
     const matchesFilter = state.reservationsFilter === "All" || reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter);
-    return matchesSearch && matchesFilter;
+    const matchesDate = !state.reservationDateFilter || reservation.date === state.reservationDateFilter;
+    return matchesSearch && matchesFilter && matchesDate;
   });
   const startOfWeek = new Date(state.reservationDate);
   startOfWeek.setDate(state.reservationDate.getDate() - ((state.reservationDate.getDay() + 6) % 7));
   const miniCalendar = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(startOfWeek);
     date.setDate(startOfWeek.getDate() + index);
-    const selected = date.toDateString() === state.reservationDate.toDateString();
     const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const selected = state.reservationDateFilter === value;
     return `<button type="button" class="${selected ? "selected" : ""}" data-action="reservation-date" data-date="${value}"><small>${formatDate(date, { weekday: "short" }).toUpperCase()}</small><strong>${date.getDate()}</strong></button>`;
   }).join("");
   const pendingRequests = (staff ? state.paymentRequests : state.requests)
@@ -483,7 +485,7 @@ function reservationsPage() {
     .filter((reservation) => reservation.status === "Reserved" && !reservation.missed)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0];
   return `<div class="page-scroll reservations"><h1>Reservations</h1>
-    ${!staff ? `<div class="next-claim"><small>NEXT CLAIM</small><strong>${nextClaim ? formatDate(new Date(`${nextClaim.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric" }) : "No active claim"}</strong><span>${nextClaim ? formatSlotTime(nextClaim.time) : "Submit a request to book a slot"}</span><em>${nextClaim ? escapeHtml(nextClaim.status) : "—"}</em></div>` : `<div class="mini-calendar"><b>Select Date <span>- ${formatDate(state.reservationDate, { month: "long", year: "numeric" })}</span></b><div>${miniCalendar}</div></div>`}
+    ${!staff ? `<div class="next-claim"><small>NEXT CLAIM</small><strong>${nextClaim ? formatDate(new Date(`${nextClaim.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric" }) : "No active claim"}</strong><span>${nextClaim ? formatSlotTime(nextClaim.time) : "Submit a request to book a slot"}</span><em>${nextClaim ? escapeHtml(nextClaim.status) : "—"}</em></div>` : `<div class="mini-calendar"><b>Select Date <span>- ${formatDate(state.reservationDate, { month: "long", year: "numeric" })}</span></b><div>${miniCalendar}</div>${state.reservationDateFilter ? `<p class="date-filter-note">Showing ${escapeHtml(formatDate(new Date(`${state.reservationDateFilter}T12:00:00`), { weekday: "long", month: "long", day: "numeric", year: "numeric" }))} only · <button type="button" class="link-button" data-action="reservation-date-clear">Show all dates</button></p>` : ""}</div>`}
     ${pendingRequests.length ? `<section class="reservation-list"><h2>${staff ? "Requests awaiting payment review" : "Requests awaiting payment"}</h2>${pendingRequests.map((request) => requestCard(request, staff)).join("")}</section>` : ""}
     <div class="filters"><input type="search" placeholder="Search" aria-label="Search reservations" data-search="reservations" value="${escapeHtml(state.reservationSearch)}">
       ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}</button>`).join("")}
@@ -1407,6 +1409,11 @@ app.addEventListener("click", async (event) => {
     render();
   } else if (action === "reservation-date") {
     state.reservationDate = new Date(`${button.dataset.date}T12:00:00`);
+    // Clicking the highlighted day again clears the date filter.
+    state.reservationDateFilter = state.reservationDateFilter === button.dataset.date ? null : button.dataset.date;
+    render();
+  } else if (action === "reservation-date-clear") {
+    state.reservationDateFilter = null;
     render();
   } else if (action === "open-modal") {
     state.notice = "";
