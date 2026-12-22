@@ -43,6 +43,7 @@ const state = {
   accountDraft: {},
   accounts: [],
   docForm: {},
+  scheduleDocType: null, // null = not chosen yet (defaults to the first type), "" = all documents
   accountSearch: "",
   modal: null,
   notice: "",
@@ -330,22 +331,31 @@ function formatCurrency(value) {
   return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(value);
 }
 
+// Staff and admin see every document type's slots; this narrows the Schedule page to one type.
+function visibleSchedules(calendarId) {
+  if (calendarId === "schedule" && state.role === "staff" && state.scheduleDocType) {
+    return state.schedules.filter((slot) => String(slot.DocTypeID) === String(state.scheduleDocType));
+  }
+  return state.schedules;
+}
+
 function initializeCalendar(calendarId) {
   const calendar = state.calendars[calendarId];
-  if (!state.schedules.length) {
+  const schedules = visibleSchedules(calendarId);
+  if (!schedules.length) {
     calendar.scheduleId = null;
     return;
   }
   if (!calendar.initialized) {
-    const sameDate = state.schedules.some((slot) => slot.AvailableDate === dateKey(calendar.selectedDate));
-    if (!sameDate && !state.schedules.some((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId))) {
+    const sameDate = schedules.some((slot) => slot.AvailableDate === dateKey(calendar.selectedDate));
+    if (!sameDate && !schedules.some((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId))) {
       const first = state.schedules[0];
       calendar.selectedDate = new Date(`${first.AvailableDate}T12:00:00`);
     }
     calendar.initialized = true;
   }
   const currentDate = dateKey(calendar.selectedDate);
-  const daySlots = state.schedules.filter((slot) => slot.AvailableDate === currentDate);
+  const daySlots = schedules.filter((slot) => slot.AvailableDate === currentDate);
   if (!daySlots.some((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId))) {
     calendar.scheduleId = daySlots[0]?.ScheduleID ?? null;
   }
@@ -354,6 +364,7 @@ function initializeCalendar(calendarId) {
 function calendarView(role, calendarId = "schedule", includeSummary = true) {
   const calendar = state.calendars[calendarId];
   initializeCalendar(calendarId);
+  const schedules = visibleSchedules(calendarId);
   const selectedDate = calendar.selectedDate;
   const year = selectedDate.getFullYear();
   const month = selectedDate.getMonth();
@@ -364,18 +375,18 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
     date.setDate(startOfWeek.getDate() + index);
     const selected = date.toDateString() === selectedDate.toDateString();
     const dateValue = dateKey(date);
-    const hasSlots = state.schedules.some((slot) => slot.AvailableDate === dateValue);
+    const hasSlots = schedules.some((slot) => slot.AvailableDate === dateValue);
     return `<button type="button" class="${selected ? "selected" : ""}" data-action="select-day" data-calendar="${calendarId}" data-date="${dateValue}"${role === "student" && !hasSlots ? " disabled" : ""}><small>${formatDate(date, { weekday: "short" }).toUpperCase()}</small><strong>${date.getDate()}</strong></button>`;
   }).join("");
   const monthButtons = months.map((name, index) => `<button type="button" class="${month === index ? "selected" : ""}" data-action="select-month" data-calendar="${calendarId}" data-month="${index}">${name}</button>`).join("");
-  const daySlots = state.schedules.filter((slot) => slot.AvailableDate === dateKey(selectedDate));
+  const daySlots = schedules.filter((slot) => slot.AvailableDate === dateKey(selectedDate));
   const selectedSlot = daySlots.find((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId));
   const timeButtons = daySlots.map((slot) => {
     const selected = Number(slot.ScheduleID) === Number(calendar.scheduleId);
     const isClosed = Boolean(Number(slot.IsClosed));
     const isFull = Number(slot.SlotsLeft) <= 0;
-    return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}<small>${role === "staff" ? `${slot.CurrentBookings}/${slot.MaxSlots}${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
-  }).join("") || `<p class="empty-list">${state.schedules.length ? "No schedule slots for this date." : "No open claim slots right now. The registrar has not released new dates yet, please check again later."}</p>`;
+    return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}${role === "staff" && calendarId === "schedule" && !state.scheduleDocType ? `<small>${escapeHtml(slot.DocTypeName || "")}</small>` : ""}<small>${role === "staff" ? `${slot.CurrentBookings}/${slot.MaxSlots}${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
+  }).join("") || `<p class="empty-list">${schedules.length ? "No schedule slots for this date." : "No open claim slots right now. The registrar has not released new dates yet, please check again later."}</p>`;
   const isClosed = selectedSlot ? Boolean(Number(selectedSlot.IsClosed)) : true;
   const count = !selectedSlot ? "No slot selected" : isClosed ? "Slot closed" : role === "staff"
     ? `${selectedSlot.CurrentBookings} of ${selectedSlot.MaxSlots} booked`
@@ -402,7 +413,15 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
 }
 
 function schedulePage() {
-  return `<div class="page-scroll"><h1>Schedule Available</h1>${calendarView(state.role)}</div>`;
+  const types = [...new Map(state.schedules.map((slot) => [String(slot.DocTypeID), slot.DocTypeName])).entries()]
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  const filter = state.role === "staff" && types.length > 1
+    ? `<label class="schedule-filter"><span>Document type</span><select data-schedule-doctype>
+        <option value="">All documents</option>
+        ${types.map(([id, name]) => `<option value="${escapeHtml(id)}"${String(state.scheduleDocType) === id ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}
+      </select></label>`
+    : "";
+  return `<div class="page-scroll"><h1>Schedule Available</h1>${filter}${calendarView(state.role)}</div>`;
 }
 
 function reservationCard(reservation) {
@@ -814,6 +833,11 @@ async function loadPageData(page = state.page) {
   } else if (page === "schedule") {
     const includeClosed = state.role === "staff" ? "?includeClosed=true" : "";
     state.schedules = await apiRequest(`/api/schedules${includeClosed}`);
+    if (state.role === "staff" && state.scheduleDocType === null && state.schedules.length) {
+      // Start on one document type so the slot list is not 10 near-identical rows.
+      const first = [...state.schedules].sort((a, b) => String(a.DocTypeName).localeCompare(String(b.DocTypeName)))[0];
+      state.scheduleDocType = String(first.DocTypeID);
+    }
     initializeCalendar("schedule");
   } else if (page === "reservations") {
     const [reservations, requests] = await Promise.all([
@@ -990,7 +1014,11 @@ app.addEventListener("input", (event) => {
 
 app.addEventListener("change", (event) => {
   const target = event.target;
-  if (target.name === "confirmation") {
+  if (target.matches("[data-schedule-doctype]")) {
+    state.scheduleDocType = target.value;
+    state.calendars.schedule.scheduleId = null;
+    render();
+  } else if (target.name === "confirmation") {
     state.confirmed = target.checked;
     const submit = document.querySelector('#request-form button[type="submit"]');
     if (submit) submit.disabled = !state.confirmed;
