@@ -434,8 +434,9 @@ function reservationCard(reservation) {
     <div><small>${escapeHtml(reservation.docTypeName || "Document")} × ${escapeHtml(reservation.copies || 1)}</small>
       <b>${date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
       <small>${staff ? `${escapeHtml([reservation.fullName || "Requester", reservation.studentId].filter(Boolean).join(" · "))} · ` : ""}${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
-    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
+    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status === "Claimed" ? "Released" : reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
     <div class="row-actions">
+      ${staff && reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Release Document?" data-reservation="${reservation.id}">Released</button>` : ""}
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
       ${!staff && reservation.refundable ? `<button type="button" class="primary" data-action="open-refund-request" data-item="${reservation.requestItemId}">Request refund</button>` : ""}
@@ -460,11 +461,11 @@ function requestCard(request, staff = false) {
 
 function reservationsPage() {
   const staff = state.role === "staff";
-  const filters = ["All", "Reserved", "Archived", "Cancelled"];
+  const filters = ["All", "Reserved", "Released", "Archived", "Cancelled"];
   const query = state.reservationSearch.trim().toLowerCase();
   const visible = state.reservations.filter((reservation) => {
     const matchesSearch = !query || `${reservation.docTypeName} ${reservation.purpose} ${reservation.fullName} ${reservation.requestId} ${reservation.status}`.toLowerCase().includes(query);
-    const matchesFilter = state.reservationsFilter === "All" || reservation.status === state.reservationsFilter;
+    const matchesFilter = state.reservationsFilter === "All" || reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter);
     return matchesSearch && matchesFilter;
   });
   const startOfWeek = new Date(state.reservationDate);
@@ -1473,6 +1474,25 @@ app.addEventListener("click", async (event) => {
           state.logs = await apiRequest("/api/logs");
         } catch (error) {
           state.notice += ` Logs could not be refreshed: ${error.message}`;
+        }
+      }
+    } else if (state.modal.name === "Release Document?") {
+      let released = false;
+      try {
+        await apiRequest("/api/reservations", {
+          method: "POST",
+          body: { action: "release", reservationId: state.modal.reservationId },
+        });
+        state.notice = "Document marked as released.";
+        released = true;
+      } catch (error) {
+        state.notice = error.message;
+      }
+      if (released) {
+        try {
+          await loadPageData("reservations");
+        } catch (error) {
+          state.notice += ` Reservation list could not be refreshed: ${error.message}`;
         }
       }
     } else if (state.modal.name === "Reservation Deletion Window" || state.modal.name === "Reservation Cancel Window") {
