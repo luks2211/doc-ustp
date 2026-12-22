@@ -331,9 +331,9 @@ function formatCurrency(value) {
   return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(value);
 }
 
-// Staff and admin see every document type's slots; this narrows the Schedule page to one type.
+// The Schedule page lists every document type's slots; this narrows it to one type.
 function visibleSchedules(calendarId) {
-  if (calendarId === "schedule" && state.role === "staff" && state.scheduleDocType) {
+  if (calendarId === "schedule" && state.scheduleDocType) {
     return state.schedules.filter((slot) => String(slot.DocTypeID) === String(state.scheduleDocType));
   }
   return state.schedules;
@@ -385,7 +385,7 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
     const selected = Number(slot.ScheduleID) === Number(calendar.scheduleId);
     const isClosed = Boolean(Number(slot.IsClosed));
     const isFull = Number(slot.SlotsLeft) <= 0;
-    return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}${role === "staff" && calendarId === "schedule" && !state.scheduleDocType ? `<small>${escapeHtml(slot.DocTypeName || "")}</small>` : ""}<small>${role === "staff" ? `${slot.CurrentBookings}/${slot.MaxSlots}${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
+    return `<button type="button" class="${selected ? "selected" : ""}${isClosed || isFull ? " full" : ""}" data-action="select-time" data-calendar="${calendarId}" data-schedule-id="${slot.ScheduleID}"${role === "student" && (isClosed || isFull) ? " disabled" : ""}>${scheduleLabel(slot)}${calendarId === "schedule" && !state.scheduleDocType ? `<small>${escapeHtml(slot.DocTypeName || "")}</small>` : ""}<small>${role === "staff" ? `${slot.CurrentBookings}/${slot.MaxSlots}${isClosed ? " · Closed" : ""}` : `${slot.SlotsLeft} left`}</small></button>`;
   }).join("") || `<p class="empty-list">${schedules.length ? "No schedule slots for this date." : "No open claim slots right now. The registrar has not released new dates yet, please check again later."}</p>`;
   const isClosed = selectedSlot ? Boolean(Number(selectedSlot.IsClosed)) : true;
   const count = !selectedSlot ? "No slot selected" : isClosed ? "Slot closed" : role === "staff"
@@ -415,7 +415,7 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
 function schedulePage() {
   const types = [...new Map(state.schedules.map((slot) => [String(slot.DocTypeID), slot.DocTypeName])).entries()]
     .sort((a, b) => String(a[1]).localeCompare(String(b[1])));
-  const filter = state.role === "staff" && types.length > 1
+  const filter = types.length > 1
     ? `<label class="schedule-filter"><span>Document type</span><select data-schedule-doctype>
         <option value="">All documents</option>
         ${types.map(([id, name]) => `<option value="${escapeHtml(id)}"${String(state.scheduleDocType) === id ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}
@@ -833,7 +833,7 @@ async function loadPageData(page = state.page) {
   } else if (page === "schedule") {
     const includeClosed = state.role === "staff" ? "?includeClosed=true" : "";
     state.schedules = await apiRequest(`/api/schedules${includeClosed}`);
-    if (state.role === "staff" && state.scheduleDocType === null && state.schedules.length) {
+    if (state.scheduleDocType === null && state.schedules.length) {
       // Start on one document type so the slot list is not 10 near-identical rows.
       const first = [...state.schedules].sort((a, b) => String(a.DocTypeName).localeCompare(String(b.DocTypeName)))[0];
       state.scheduleDocType = String(first.DocTypeID);
