@@ -1,8 +1,15 @@
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
 import { readSlot } from "./_availability.js";
-import { applyReschedule } from "./_reschedule.js";
 import { cleanText, parseId, readBody, requireMethod, sendError } from "./_http.js";
+import {
+  assertSlotUsable,
+  hasPendingChange,
+  httpError,
+  insertRescheduleLog,
+  moveReservation,
+  readSlotLabel,
+} from "./_approval.js";
 import { isMissed, manilaToday } from "./_dates.js";
 
 export default async function handler(req, res) {
@@ -14,14 +21,15 @@ export default async function handler(req, res) {
       const isStaff = ["staff", "admin"].includes(user.role);
       const where = isStaff ? "" : "WHERE rq.RequesterID = ?";
       const params = isStaff ? [] : [user.userId];
-      const [rows] = await getPool().execute(
-        `SELECT rv.ReservationID, rv.RequestItemID, rv.ScheduleID, rv.ReservationStatus,
+      const query = (refundColumn) => `SELECT rv.ReservationID, rv.RequestItemID, rv.ScheduleID, rv.ReservationStatus,
                 s.AvailableDate, s.SlotStart,
+                EXISTS (SELECT 1 FROM ActionLog l
+                        WHERE l.TargetType = 'Reservation' AND l.TargetID = rv.ReservationID
+                          AND l.ActionType = 'Edit' AND l.Status = 'Pending') AS HasPendingChange,
                 ri.DocTypeID, dt.DocTypeName, ri.Copies, ri.Purpose, ri.ItemStatus,
                 rq.RequestID, rq.PaymentStatus, rq.PaymentMethod, rq.PaymentRef,
-                u.UserID AS RequesterID, u.StudentID, u.FullName, u.Email,
-                (SELECT rf.Status FROM RefundRequest rf WHERE rf.RequestID = rq.RequestID
-                 ORDER BY rf.RefundID DESC LIMIT 1) AS RefundStatus
+                dt.ProcessingFee, ${refundColumn} AS RefundStatus,
+                u.UserID AS RequesterID, u.StudentID, u.FullName, u.Email
          FROM ReservationItem rv
          JOIN RequestItem ri ON ri.RequestItemID = rv.RequestItemID
          JOIN Request rq ON rq.RequestID = ri.RequestID
@@ -29,9 +37,18 @@ export default async function handler(req, res) {
          JOIN DocumentType dt ON dt.DocTypeID = ri.DocTypeID
          JOIN Schedule s ON s.ScheduleID = rv.ScheduleID
          ${where}
-         ORDER BY s.AvailableDate, s.SlotStart, rv.ReservationID DESC`,
-        params,
-      );
+         ORDER BY s.AvailableDate, s.SlotStart, rv.ReservationID DESC`;
+      let rows;
+      try {
+        [rows] = await getPool().execute(
+          query("(SELECT rf.Status FROM Refund rf WHERE rf.RequestItemID = rv.RequestItemID ORDER BY rf.RefundID DESC LIMIT 1)"),
+          params,
+        );
+      } catch (error) {
+        // The Refund table is created by migration 003; keep the page working until it is run.
+        if (error.errno !== 1146) throw error;
+        [rows] = await getPool().execute(query("NULL"), params);
+      }
       const today = manilaToday();
       return res.status(200).json(rows.map((row) => ({
         id: row.ReservationID,
@@ -41,6 +58,7 @@ export default async function handler(req, res) {
         scheduleId: row.ScheduleID,
         status: row.ReservationStatus,
         archived: row.ReservationStatus === "Archived",
+        pendingChange: Boolean(Number(row.HasPendingChange)),
         missed: isMissed(row.ReservationStatus, row.AvailableDate, today),
         paid: row.PaymentStatus === "Paid",
         paymentMethod: row.PaymentMethod,
@@ -53,6 +71,9 @@ export default async function handler(req, res) {
         purpose: row.Purpose,
         itemStatus: row.ItemStatus,
         refundStatus: row.RefundStatus || null,
+        refundAmount: Math.round(Number(row.ProcessingFee) * Number(row.Copies) * 100) / 100,
+        refundable: row.ReservationStatus === "Cancelled" && row.ItemStatus === "Cancelled"
+          && row.PaymentStatus === "Paid" && (!row.RefundStatus || row.RefundStatus === "Rejected"),
         requesterId: row.RequesterID,
         studentId: row.StudentID,
         fullName: row.FullName,
@@ -66,7 +87,7 @@ export default async function handler(req, res) {
   if (!requireMethod(req, res, "POST")) return;
   const body = readBody(req);
   const reservationId = parseId(body.reservationId);
-  if (!reservationId || !["cancel", "reschedule", "claim"].includes(body.action)) {
+  if (!reservationId || !["cancel", "reschedule", "release"].includes(body.action)) {
     return res.status(400).json({ error: "Choose a valid reservation action." });
   }
   const scheduleId = body.action === "reschedule" ? parseId(body.scheduleId) : null;
@@ -74,11 +95,17 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Choose an available schedule slot." });
   }
 
+  const needsApproval = user.role === "staff";
+  const reason = cleanText(body.reason, 255);
+  if (body.action === "reschedule" && needsApproval && !reason) {
+    return res.status(400).json({ error: "Add a reason for rescheduling this reservation." });
+  }
+
   try {
     const result = await withTransaction(async (connection) => {
       const [rows] = await connection.execute(
         `SELECT rv.ReservationID, rv.ScheduleID, rv.ReservationStatus, ri.RequestItemID,
-                ri.DocTypeID, rq.RequesterID, rq.RequestID, rq.PaymentStatus
+                ri.DocTypeID, rq.RequesterID
          FROM ReservationItem rv
          JOIN RequestItem ri ON ri.RequestItemID = rv.RequestItemID
          JOIN Request rq ON rq.RequestID = ri.RequestID
@@ -97,39 +124,23 @@ export default async function handler(req, res) {
         error.status = 403;
         throw error;
       }
-      const canChange = reservation.ReservationStatus === "Reserved"
-        || (body.action === "reschedule" && reservation.ReservationStatus === "Cancelled" && reservation.PaymentStatus === "Paid");
-      if (!canChange) {
+      if (body.action === "release" && !isStaff) {
+        const error = new Error("Only registrar staff can release documents.");
+        error.status = 403;
+        throw error;
+      }
+      if (reservation.ReservationStatus !== "Reserved") {
         const error = new Error("Only active reservations can be changed.");
         error.status = 409;
         throw error;
       }
 
-      if (body.action === "claim") {
-        if (user.role !== "admin") {
-          const error = new Error("Only an administrator can confirm a claim.");
-          error.status = 403;
-          throw error;
-        }
-        if (reservation.PaymentStatus !== "Paid") {
-          const error = new Error("Only paid requests can be marked as claimed.");
-          error.status = 409;
-          throw error;
-        }
-        const [refunds] = await connection.execute(
-          "SELECT RefundID FROM RefundRequest WHERE RequestID = ? AND Status = 'Pending'",
-          [reservation.RequestID],
-        );
-        if (refunds.length) {
-          const error = new Error("A refund request is pending for this request. Review the refund first.");
-          error.status = 409;
-          throw error;
-        }
+      if (body.action === "release") {
         await connection.execute(
-          "UPDATE ReservationItem SET ReservationStatus = 'Archived' WHERE ReservationID = ?",
+          "UPDATE ReservationItem SET ReservationStatus = 'Claimed' WHERE ReservationID = ?",
           [reservationId],
         );
-        return { reservationId, status: "Archived" };
+        return { reservationId, status: "Claimed" };
       }
 
       if (body.action === "cancel") {
@@ -144,48 +155,42 @@ export default async function handler(req, res) {
         return { reservationId, status: "Cancelled" };
       }
 
-      if (user.role === "admin") {
-        await applyReschedule(connection, reservationId, scheduleId);
-        return { reservationId, scheduleId, pending: false };
-      }
-
-      // Students, alumni and staff submit a request; an administrator approves it in Action Logs.
-      if (reservation.ReservationStatus === "Reserved" && scheduleId === Number(reservation.ScheduleID)) {
-        const error = new Error("Choose a different schedule slot.");
-        error.status = 400;
-        throw error;
-      }
       const slot = await readSlot(connection, scheduleId);
-      if (!slot || slot.IsClosed || Number(slot.DocTypeID) !== Number(reservation.DocTypeID) || slot.SlotsLeft < 1) {
-        const error = new Error("That slot is unavailable for this document type.");
-        error.status = 409;
-        throw error;
+      const toLabel = await readSlotLabel(connection, scheduleId);
+      assertSlotUsable({
+        slot,
+        label: toLabel,
+        docTypeId: reservation.DocTypeID,
+        currentScheduleId: reservation.ScheduleID,
+        scheduleId,
+      });
+
+      if (isStaff && await hasPendingChange(connection, reservationId)) {
+        throw httpError("A change for this reservation is already waiting for admin approval.", 409);
       }
-      const [pending] = await connection.execute(
-        `SELECT LogID FROM ActionLog
-         WHERE Status = 'Pending' AND TargetType = 'Request'
-           AND JSON_UNQUOTE(JSON_EXTRACT(ActionData, '$.type')) = 'reschedule'
-           AND JSON_EXTRACT(ActionData, '$.reservationId') = ?`,
-        [reservationId],
-      );
-      if (pending.length) {
-        const error = new Error("A reschedule request for this reservation is already waiting for admin approval.");
-        error.status = 409;
-        throw error;
+      if (isStaff) {
+        const fromLabel = await readSlotLabel(connection, reservation.ScheduleID);
+        const actionData = {
+          kind: "reschedule",
+          reservationId,
+          requestItemId: reservation.RequestItemID,
+          fromScheduleId: Number(reservation.ScheduleID),
+          toScheduleId: scheduleId,
+          from: fromLabel,
+          to: toLabel,
+        };
+        const adminAction = user.role === "admin";
+        const logId = await insertRescheduleLog(connection, {
+          user,
+          reservationId,
+          reason: reason || "Rescheduled by administrator",
+          actionData,
+          approved: adminAction,
+        });
+        if (!adminAction) return { logId, pending: true, reservationId };
       }
-      const reason = cleanText(body.reason, 255) || "Reschedule requested";
-      await connection.execute(
-        `INSERT INTO ActionLog
-           (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt, ActionData)
-         VALUES (?, NULL, 'Request', ?, 'Edit', ?, 'Pending', NULL, ?)`,
-        [
-          user.userId,
-          reservation.RequestID,
-          `Reschedule: ${reason}`.slice(0, 255),
-          JSON.stringify({ type: "reschedule", reservationId, scheduleId, fromScheduleId: Number(reservation.ScheduleID) }),
-        ],
-      );
-      return { reservationId, scheduleId, pending: true };
+      await moveReservation(connection, { ReservationID: reservationId, RequestItemID: reservation.RequestItemID }, scheduleId);
+      return { reservationId, scheduleId };
     });
     return res.status(result.pending ? 202 : 200).json(result);
   } catch (error) {

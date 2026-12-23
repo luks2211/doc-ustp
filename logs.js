@@ -1,6 +1,6 @@
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
-import { applyReschedule } from "./_reschedule.js";
+import { applyApprovedReschedule } from "./_approval.js";
 import { parseId, readBody, requireMethod, sendError } from "./_http.js";
 
 export default async function handler(req, res) {
@@ -63,20 +63,6 @@ export default async function handler(req, res) {
         throw error;
       }
 
-      if (decision === "Approved" && log.TargetType === "Request" && log.ActionData) {
-        const data = typeof log.ActionData === "string" ? JSON.parse(log.ActionData) : log.ActionData;
-        if (data?.type === "reschedule") {
-          const reservationId = parseId(data.reservationId);
-          const scheduleId = parseId(data.scheduleId);
-          if (!reservationId || !scheduleId) {
-            const error = new Error("The requested reschedule is invalid.");
-            error.status = 409;
-            throw error;
-          }
-          await applyReschedule(connection, reservationId, scheduleId);
-        }
-      }
-
       if (decision === "Approved" && log.TargetType === "Schedule") {
         const action = typeof log.ActionData === "string" ? JSON.parse(log.ActionData) : log.ActionData;
         const scheduleId = parseId(action?.scheduleId);
@@ -108,6 +94,11 @@ export default async function handler(req, res) {
           "UPDATE Schedule SET MaxSlots = ?, IsClosed = ? WHERE ScheduleID = ?",
           [maxSlots, action.isClosed === true ? 1 : 0, scheduleId],
         );
+      }
+
+      // Approving a staff reschedule is what actually moves the reservation.
+      if (decision === "Approved" && log.TargetType === "Reservation") {
+        await applyApprovedReschedule(connection, log);
       }
 
       await connection.execute(
