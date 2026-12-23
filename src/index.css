@@ -2492,3 +2492,52 @@ h1 {
 /* not-claimed list */
 .no-show-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; padding: 12px 16px; background: #fff5e6; border: 1px solid #f0c987; border-radius: 10px; color: #7a4b00; font-weight: 600; }
 .no-show-bar button { padding: 8px 14px; }
+
+/* Visible form fields in modals: text areas, number boxes and checkboxes */
+.modal textarea,
+.modal .field textarea {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  padding: 10px 12px;
+  border: 1px solid #b9c2d3;
+  border-radius: 10px;
+  background: #fbfcfe;
+  color: #1a2456;
+  font: inherit;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.modal textarea:focus,
+.modal .field textarea:focus {
+  outline: none;
+  border-color: var(--blue, #318fca);
+  box-shadow: 0 0 0 3px #318fca1f;
+}
+.modal .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  text-align: left;
+}
+.modal .field > span,
+.modal .field > b {
+  font-weight: 700;
+  color: #25304f;
+}
+/* the checkbox was stretched to a big empty square by the generic .field input rule */
+.modal .field input[type="checkbox"],
+.schedule-edit-modal .field input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  align-self: flex-start;
+  accent-color: #d29a1a;
+  cursor: pointer;
+}
+.schedule-modal > .field { margin: 6px 0 14px; }
+.schedule-edit-modal form { text-align: left; }
+.schedule-edit-modal footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; }
