@@ -59,6 +59,7 @@ const state = {
   paymentRequests: [],
   editingRecord: -1,
   reservationsFilter: "All",
+  reservationSort: "desc", // "desc" = latest claim first, "asc" = earliest first
   reservationSearch: "",
   reservationDate: new Date(),
   rescheduleReason: "",
@@ -470,7 +471,7 @@ function reservationsPage() {
     const matchesFilter = state.reservationsFilter === "All" || reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter);
     const matchesDate = !state.reservationDateFilter || reservation.date === state.reservationDateFilter;
     return matchesSearch && matchesFilter && matchesDate;
-  });
+  }).sort((a, b) => (state.reservationSort === "asc" ? 1 : -1) * (`${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`) || a.id - b.id));
   const startOfWeek = new Date(state.reservationDate);
   startOfWeek.setDate(state.reservationDate.getDate() - ((state.reservationDate.getDay() + 6) % 7));
   const miniCalendar = Array.from({ length: 7 }, (_, index) => {
@@ -484,12 +485,16 @@ function reservationsPage() {
     .filter((request) => ["Pending", "Unpaid"].includes(request.paymentStatus));
   const nextClaim = state.reservations
     .filter((reservation) => reservation.status === "Reserved" && !reservation.missed)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0];
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0];
   return `<div class="page-scroll reservations"><h1>Reservations</h1>
     ${!staff ? `<div class="next-claim"><small>NEXT CLAIM</small><strong>${nextClaim ? formatDate(new Date(`${nextClaim.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric" }) : "No active claim"}</strong><span>${nextClaim ? formatSlotTime(nextClaim.time) : "Submit a request to book a slot"}</span><em>${nextClaim ? escapeHtml(nextClaim.status) : "—"}</em></div>` : `<div class="mini-calendar"><b>Select Date <span>- ${formatDate(state.reservationDate, { month: "long", year: "numeric" })}</span></b><div class="week-strip"><button type="button" class="week-arrow" data-action="reservation-week" data-dir="-1" aria-label="Previous week">‹</button><button type="button" class="all-dates${state.reservationDateFilter ? "" : " selected"}" data-action="reservation-date-clear"><small>ALL</small><strong>•</strong></button>${miniCalendar}<button type="button" class="week-arrow" data-action="reservation-week" data-dir="1" aria-label="Next week">›</button></div><label class="date-jump"><span>Go to date</span><input type="date" data-date-jump value="${state.reservationDateFilter || ""}" aria-label="Pick a date"></label>${state.reservationDateFilter ? `<p class="date-filter-note">Showing ${escapeHtml(formatDate(new Date(`${state.reservationDateFilter}T12:00:00`), { weekday: "long", month: "long", day: "numeric", year: "numeric" }))} only · click <b>ALL</b> or the same day again to see every date.</p>` : ""}</div>`}
     ${pendingRequests.length ? `<section class="reservation-list"><h2>${staff ? "Requests awaiting payment review" : "Requests awaiting payment"}</h2>${pendingRequests.map((request) => requestCard(request, staff)).join("")}</section>` : ""}
     <div class="filters"><input type="search" placeholder="Search" aria-label="Search reservations" data-search="reservations" value="${escapeHtml(state.reservationSearch)}">
       ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}</button>`).join("")}
+      <label class="schedule-filter"><span>Sort by date</span><select data-reservation-sort>
+        <option value="desc"${state.reservationSort === "desc" ? " selected" : ""}>Descending (latest first)</option>
+        <option value="asc"${state.reservationSort === "asc" ? " selected" : ""}>Ascending (earliest first)</option>
+      </select></label>
     </div>
     <div class="reservation-list">${visible.length ? visible.map(reservationCard).join("") : "<p>No reservations match your search.</p>"}</div>
     ${!staff && state.refunds.length ? `<section class="reservation-list refund-list"><h2>My refund requests</h2>${state.refunds.map(refundCard).join("")}</section>` : ""}
@@ -1028,6 +1033,11 @@ app.addEventListener("change", (event) => {
     } else {
       state.reservationDateFilter = null;
     }
+    render();
+    return;
+  }
+  if (target.matches("[data-reservation-sort]")) {
+    state.reservationSort = target.value;
     render();
     return;
   }
