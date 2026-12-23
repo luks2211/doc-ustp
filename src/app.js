@@ -229,7 +229,7 @@ function wizardView() {
   } else if (state.step === 2) {
     const typeChoices = state.documentTypes.map((type) => ({
       value: String(type.DocTypeID),
-      label: type.DocTypeName,
+      label: `${type.DocTypeName} — ${formatCurrency(type.ProcessingFee)}`,
     }));
     const selectedTypeId = Number(state.draft.docTypeId);
     const slotChoices = state.schedules
