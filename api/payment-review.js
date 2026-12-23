@@ -1,3 +1,4 @@
+import { recordAppliedAction } from "./_approval.js";
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
 import { readSlot } from "./_availability.js";
@@ -137,18 +138,17 @@ export default async function handler(req, res) {
         }
       }
 
-      // ActionLog rules (database): StaffID must be a Staff user, and a log row
-      // is 'Pending' with AdminID and ReviewedAt empty until an admin reviews it.
-      // So: staff actions are logged as Pending for the admin to review;
-      // an admin acting directly has no staff entry to review, so nothing is logged.
-      if (user.role === "staff") {
-        await connection.execute(
-          `INSERT INTO ActionLog
-             (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt)
-           VALUES (?, NULL, 'Request', ?, 'Edit', ?, 'Pending', NULL)`,
-          [user.userId, requestId, reason || `Payment ${status.toLowerCase()}.`],
-        );
-      }
+      // Every payment decision is recorded in Action Logs: staff entries wait for the
+      // admin to acknowledge, an admin's own decision is recorded as approved.
+      const [who] = await connection.execute(
+        `SELECT u.FullName FROM Request rq JOIN Users u ON u.UserID = rq.RequesterID WHERE rq.RequestID = ?`,
+        [requestId],
+      );
+      await recordAppliedAction(connection, {
+        user, targetType: "Request", targetId: requestId,
+        reason: reason || `Payment marked ${status}.`,
+        data: { kind: "payment", requestId, status, requester: who[0]?.FullName, method: requestRows[0].PaymentMethod },
+      });
       return { requestId, paymentStatus: status };
     });
     return res.status(200).json(result);

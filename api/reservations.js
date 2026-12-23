@@ -1,7 +1,17 @@
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
 import { readSlot } from "./_availability.js";
-import { parseId, readBody, requireMethod, sendError } from "./_http.js";
+import { cleanText, parseId, readBody, requireMethod, sendError } from "./_http.js";
+import {
+  assertSlotUsable,
+  hasPendingChange,
+  httpError,
+  insertRescheduleLog,
+  describeReservation,
+  moveReservation,
+  readSlotLabel,
+  recordAppliedAction,
+} from "./_approval.js";
 import { isMissed, manilaToday } from "./_dates.js";
 
 export default async function handler(req, res) {
@@ -15,6 +25,9 @@ export default async function handler(req, res) {
       const params = isStaff ? [] : [user.userId];
       const query = (refundColumn) => `SELECT rv.ReservationID, rv.RequestItemID, rv.ScheduleID, rv.ReservationStatus,
                 s.AvailableDate, s.SlotStart,
+                EXISTS (SELECT 1 FROM ActionLog l
+                        WHERE l.TargetType = 'Reservation' AND l.TargetID = rv.ReservationID
+                          AND l.ActionType = 'Edit' AND l.Status = 'Pending') AS HasPendingChange,
                 ri.DocTypeID, dt.DocTypeName, ri.Copies, ri.Purpose, ri.ItemStatus,
                 rq.RequestID, rq.PaymentStatus, rq.PaymentMethod, rq.PaymentRef,
                 dt.ProcessingFee, ${refundColumn} AS RefundStatus,
@@ -47,6 +60,7 @@ export default async function handler(req, res) {
         scheduleId: row.ScheduleID,
         status: row.ReservationStatus,
         archived: row.ReservationStatus === "Archived",
+        pendingChange: Boolean(Number(row.HasPendingChange)),
         missed: isMissed(row.ReservationStatus, row.AvailableDate, today),
         paid: row.PaymentStatus === "Paid",
         paymentMethod: row.PaymentMethod,
@@ -81,6 +95,12 @@ export default async function handler(req, res) {
   const scheduleId = body.action === "reschedule" ? parseId(body.scheduleId) : null;
   if (body.action === "reschedule" && !scheduleId) {
     return res.status(400).json({ error: "Choose an available schedule slot." });
+  }
+
+  const needsApproval = user.role === "staff";
+  const reason = cleanText(body.reason, 255);
+  if (body.action === "reschedule" && needsApproval && !reason) {
+    return res.status(400).json({ error: "Add a reason for rescheduling this reservation." });
   }
 
   try {
@@ -122,6 +142,11 @@ export default async function handler(req, res) {
           "UPDATE ReservationItem SET ReservationStatus = 'Claimed' WHERE ReservationID = ?",
           [reservationId],
         );
+        await recordAppliedAction(connection, {
+          user, targetType: "Reservation", targetId: reservationId,
+          reason: "Document released to the requester.",
+          data: { kind: "release", ...(await describeReservation(connection, reservationId)) },
+        });
         return { reservationId, status: "Claimed" };
       }
 
@@ -134,31 +159,54 @@ export default async function handler(req, res) {
           "UPDATE RequestItem SET ItemStatus = 'Cancelled' WHERE RequestItemID = ?",
           [reservation.RequestItemID],
         );
+        if (isStaff) {
+          await recordAppliedAction(connection, {
+            user, targetType: "Reservation", targetId: reservationId,
+            reason: reason || "Reservation cancelled by registrar.",
+            data: { kind: "cancel", ...(await describeReservation(connection, reservationId)) },
+          });
+        }
         return { reservationId, status: "Cancelled" };
       }
 
-      if (scheduleId === Number(reservation.ScheduleID)) {
-        const error = new Error("Choose a different schedule slot.");
-        error.status = 400;
-        throw error;
-      }
       const slot = await readSlot(connection, scheduleId);
-      if (!slot || slot.IsClosed || Number(slot.DocTypeID) !== Number(reservation.DocTypeID) || slot.SlotsLeft < 1) {
-        const error = new Error("That slot is unavailable for this document type.");
-        error.status = 409;
-        throw error;
+      const toLabel = await readSlotLabel(connection, scheduleId);
+      assertSlotUsable({
+        slot,
+        label: toLabel,
+        docTypeId: reservation.DocTypeID,
+        currentScheduleId: reservation.ScheduleID,
+        scheduleId,
+      });
+
+      if (isStaff && await hasPendingChange(connection, reservationId)) {
+        throw httpError("A change for this reservation is already waiting for admin approval.", 409);
       }
-      await connection.execute(
-        "UPDATE ReservationItem SET ScheduleID = ? WHERE ReservationID = ?",
-        [scheduleId, reservationId],
-      );
-      await connection.execute(
-        "UPDATE RequestItem SET RequestedScheduleID = ? WHERE RequestItemID = ?",
-        [scheduleId, reservation.RequestItemID],
-      );
+      if (isStaff) {
+        const fromLabel = await readSlotLabel(connection, reservation.ScheduleID);
+        const actionData = {
+          kind: "reschedule",
+          reservationId,
+          requestItemId: reservation.RequestItemID,
+          fromScheduleId: Number(reservation.ScheduleID),
+          toScheduleId: scheduleId,
+          from: fromLabel,
+          to: toLabel,
+        };
+        const adminAction = user.role === "admin";
+        const logId = await insertRescheduleLog(connection, {
+          user,
+          reservationId,
+          reason: reason || "Rescheduled by administrator",
+          actionData,
+          approved: adminAction,
+        });
+        if (!adminAction) return { logId, pending: true, reservationId };
+      }
+      await moveReservation(connection, { ReservationID: reservationId, RequestItemID: reservation.RequestItemID }, scheduleId);
       return { reservationId, scheduleId };
     });
-    return res.status(200).json(result);
+    return res.status(result.pending ? 202 : 200).json(result);
   } catch (error) {
     return sendError(res, error, error.status || 500);
   }
