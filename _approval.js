@@ -129,3 +129,52 @@ export async function applyApprovedReschedule(connection, log, now = new Date())
   await moveReservation(connection, reservation, toScheduleId);
   return true;
 }
+
+// Records an action that has ALREADY been carried out (payment review, release, cancel).
+// Staff entries are 'Pending' so the admin can acknowledge or flag them; an admin's own
+// action is recorded as 'Approved'. ActionData lets the Action Logs page describe it.
+export async function recordAppliedAction(connection, { user, targetType, targetId, reason, data }) {
+  if (!["staff", "admin"].includes(user.role)) return null;
+  const approved = user.role === "admin";
+  const [result] = await connection.execute(
+    `INSERT INTO ActionLog
+       (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt, ActionData)
+     VALUES (?, ?, ?, ?, 'Edit', ?, ?, ?, ?)`,
+    [
+      user.userId,
+      approved ? user.userId : null,
+      targetType,
+      targetId,
+      String(reason || "").slice(0, 255) || "Action recorded.",
+      approved ? "Approved" : "Pending",
+      approved ? new Date() : null,
+      JSON.stringify({ ...data, applied: true }),
+    ],
+  );
+  return result.insertId;
+}
+
+// Who and what a reservation is about, for readable log entries.
+export async function describeReservation(connection, reservationId) {
+  const [rows] = await connection.execute(
+    `SELECT rq.RequestID, u.FullName, dt.DocTypeName, ri.Copies, s.AvailableDate, s.SlotStart
+     FROM ReservationItem rv
+     JOIN RequestItem ri ON ri.RequestItemID = rv.RequestItemID
+     JOIN Request rq ON rq.RequestID = ri.RequestID
+     JOIN Users u ON u.UserID = rq.RequesterID
+     JOIN DocumentType dt ON dt.DocTypeID = ri.DocTypeID
+     JOIN Schedule s ON s.ScheduleID = rv.ScheduleID
+     WHERE rv.ReservationID = ?`,
+    [reservationId],
+  );
+  const row = rows[0];
+  if (!row) return {};
+  return {
+    reservationId,
+    requestId: row.RequestID,
+    requester: row.FullName,
+    document: `${row.DocTypeName} × ${row.Copies}`,
+    date: asDate(row.AvailableDate),
+    time: asTime(row.SlotStart),
+  };
+}

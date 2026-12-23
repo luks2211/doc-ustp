@@ -7,8 +7,10 @@ import {
   hasPendingChange,
   httpError,
   insertRescheduleLog,
+  describeReservation,
   moveReservation,
   readSlotLabel,
+  recordAppliedAction,
 } from "./_approval.js";
 import { isMissed, manilaToday } from "./_dates.js";
 
@@ -140,6 +142,11 @@ export default async function handler(req, res) {
           "UPDATE ReservationItem SET ReservationStatus = 'Claimed' WHERE ReservationID = ?",
           [reservationId],
         );
+        await recordAppliedAction(connection, {
+          user, targetType: "Reservation", targetId: reservationId,
+          reason: "Document released to the requester.",
+          data: { kind: "release", ...(await describeReservation(connection, reservationId)) },
+        });
         return { reservationId, status: "Claimed" };
       }
 
@@ -152,6 +159,13 @@ export default async function handler(req, res) {
           "UPDATE RequestItem SET ItemStatus = 'Cancelled' WHERE RequestItemID = ?",
           [reservation.RequestItemID],
         );
+        if (isStaff) {
+          await recordAppliedAction(connection, {
+            user, targetType: "Reservation", targetId: reservationId,
+            reason: reason || "Reservation cancelled by registrar.",
+            data: { kind: "cancel", ...(await describeReservation(connection, reservationId)) },
+          });
+        }
         return { reservationId, status: "Cancelled" };
       }
 

@@ -62,6 +62,7 @@ const state = {
   reservationSearch: "",
   reservationDate: new Date(),
   rescheduleReason: "",
+  logType: "",
   reservationDateFilter: null, // "YYYY-MM-DD" while a day is picked in the reservations strip
   reservations: [],
   logFilter: "All",
@@ -581,16 +582,45 @@ function helpPage() {
   </div>`;
 }
 
-function logDetails(row) {
+function parseLogData(row) {
   let data = row.actionData;
   if (typeof data === "string") {
     try { data = JSON.parse(data); } catch { data = null; }
   }
-  if (data?.kind === "reschedule") {
-    const label = (slot) => slot ? `${formatDate(new Date(`${slot.date}T12:00:00`), { month: "short", day: "numeric" })} ${formatSlotTime(slot.time)}` : "—";
-    return `<b>Reschedule reservation #${escapeHtml(data.reservationId)}</b><br>${escapeHtml(label(data.from))} → ${escapeHtml(label(data.to))}<br><small>${escapeHtml(row.reason)}</small>`;
+  return data && typeof data === "object" ? data : null;
+}
+
+function logSlotLabel(slot) {
+  return slot ? `${formatDate(new Date(`${slot.date}T12:00:00`), { month: "short", day: "numeric" })} ${formatSlotTime(slot.time)}` : "—";
+}
+
+// Plain-language title and detail line for an Action Logs row.
+function logSummary(row) {
+  const data = parseLogData(row) || {};
+  const who = data.requester ? ` · ${data.requester}` : "";
+  const when = data.date ? `${logSlotLabel(data)}` : "";
+  if (data.kind === "reschedule") {
+    return { title: `Reschedule reservation #${data.reservationId}`, detail: `${logSlotLabel(data.from)} → ${logSlotLabel(data.to)}` };
   }
-  return escapeHtml(row.reason);
+  if (data.kind === "release") {
+    return { title: `Released document${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
+  }
+  if (data.kind === "cancel") {
+    return { title: `Cancelled reservation #${data.reservationId}${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
+  }
+  if (data.kind === "payment") {
+    return { title: `Payment ${String(data.status || "").toLowerCase()} · request #${data.requestId}${who}`, detail: data.method || "" };
+  }
+  if (row.targetType === "Schedule" && data.maxSlots !== undefined) {
+    return { title: `Schedule slot #${row.targetId}`, detail: `Capacity ${data.maxSlots} · ${data.isClosed ? "closed" : "open"}` };
+  }
+  return { title: `${row.action} ${String(row.targetType).toLowerCase()} #${row.targetId}`, detail: "" };
+}
+
+function logDetails(row) {
+  const { title, detail } = logSummary(row);
+  const reason = escapeHtml(row.reason || "");
+  return `<b>${escapeHtml(title)}</b>${detail ? `<br>${escapeHtml(detail)}` : ""}<br><small>${reason}</small>`;
 }
 
 function logsPage() {
@@ -598,16 +628,19 @@ function logsPage() {
   const query = (state.logSearch || "").trim().toLowerCase();
   const visibleLogs = state.logs.filter((row) => {
     const matchesFilter = state.logFilter === "All" || row.decision === state.logFilter;
-    const matchesSearch = !query || `${row.staffName} ${row.action} ${row.targetType} ${row.reason} ${row.decision}`.toLowerCase().includes(query);
-    return matchesFilter && matchesSearch;
+    const summary = logSummary(row);
+    const matchesSearch = !query || `${row.staffName} ${row.action} ${row.targetType} ${row.reason} ${row.decision} ${summary.title} ${summary.detail}`.toLowerCase().includes(query);
+    const matchesType = !state.logType || row.targetType === state.logType;
+    return matchesFilter && matchesSearch && matchesType;
   });
   const canReview = String(state.user?.Role).toLowerCase() === "admin";
   return `<div class="logs page-scroll"><h1>Action Logs</h1><div class="log-tools">
     <div>${filters.map((filter) => `<button type="button" class="${state.logFilter === filter ? "selected" : ""}" data-action="log-filter" data-value="${filter}">${filter}</button>`).join("")}</div>
+    <select data-log-type aria-label="Filter by type">${[["", "All types"], ["Request", "Payments"], ["Reservation", "Reservations"], ["Schedule", "Schedules"]].map(([value, label]) => `<option value="${value}"${state.logType === value ? " selected" : ""}>${label}</option>`).join("")}</select>
     <input type="search" placeholder="Search" aria-label="Search action logs" data-search="logs" value="${escapeHtml(state.logSearch || "")}">
   </div><div class="log-table"><div class="log-head"><b>STAFF</b><b>ACTION</b><b>TYPE</b><b>DETAILS</b><b>DATE</b><b>DECISION</b></div>
     ${visibleLogs.map((row) => `<div class="log-row"><span><i>${escapeHtml(String(row.staffName || "S").slice(0, 1))}</i>${escapeHtml(row.staffName || "Staff")}</span><b>${escapeHtml(row.action)}</b><b>${escapeHtml(row.targetType)}</b><span>${logDetails(row)}</span><span>${escapeHtml(row.loggedAt || "")}</span><span>
-      ${canReview && row.decision === "Pending" ? `<button type="button" class="primary" data-action="log-decision" data-log-id="${row.logId}" data-decision="Approved">Approve</button><button type="button" class="outline" data-action="log-decision" data-log-id="${row.logId}" data-decision="Rejected">Reject</button>` : `<em class="${escapeHtml(String(row.decision).toLowerCase())}">${escapeHtml(row.decision)}</em>`}
+      ${canReview && row.decision === "Pending" ? `<button type="button" class="primary" data-action="log-decision" data-log-id="${row.logId}" data-decision="Approved">${parseLogData(row)?.applied ? "Acknowledge" : "Approve"}</button><button type="button" class="outline" data-action="log-decision" data-log-id="${row.logId}" data-decision="Rejected">${parseLogData(row)?.applied ? "Flag" : "Reject"}</button>` : `<em class="${escapeHtml(String(row.decision).toLowerCase())}">${escapeHtml(row.decision)}</em>`}
     </span></div>`).join("") || "<p>No action logs match your search.</p>"}
   </div></div>`;
 }
@@ -1033,7 +1066,10 @@ app.addEventListener("input", (event) => {
 
 app.addEventListener("change", (event) => {
   const target = event.target;
-  if (target.matches("[data-schedule-doctype]")) {
+  if (target.matches("[data-log-type]")) {
+    state.logType = target.value;
+    render();
+  } else if (target.matches("[data-schedule-doctype]")) {
     state.scheduleDocType = target.value;
     state.calendars.schedule.scheduleId = null;
     render();
