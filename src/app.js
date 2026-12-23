@@ -20,6 +20,7 @@ const staffNav = [
   ["schedule", "Schedule", "1d55b2665522cf68.png"],
   ["reservations", "Reservations", "2f6f5204dde55c25.png"],
   ["logs", "Action Logs", "8360917b2a9c2969.png"],
+  ["resets", "Password Help", "b36150c398756307.png"],
   ["profile", "Profile", "b36150c398756307.png"],
 ];
 const topics = [
@@ -121,6 +122,48 @@ function field(label, name, options = {}) {
   return `<label class="field${wide ? " wide" : ""}" for="${id}"><span>${escapeHtml(label)}</span>${control}</label>`;
 }
 
+const RESET_WINDOW_MS = 24 * 60 * 60 * 1000;
+const RESET_KEY = "docustp_reset";
+
+// Remembered on this device only, so the 24-hour progress survives a refresh.
+function savedReset() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(RESET_KEY));
+    return saved && Date.now() - saved.sentAt < RESET_WINDOW_MS ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function forgotView() {
+  const saved = state.resetSent || savedReset();
+  let body = `
+    <p class="reset-help">Enter your Student ID. A staff member or admin will check it and reset your password.</p>
+    <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="Student ID" name="studentId" placeholder="Student ID" maxlength="30" required></label>
+    <button class="login-submit" type="submit">Send request</button>`;
+  if (saved) {
+    const elapsed = Date.now() - saved.sentAt;
+    const hours = Math.max(1, Math.ceil((RESET_WINDOW_MS - elapsed) / 3600000));
+    const sent = new Date(saved.sentAt).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    body = `
+    <ol class="reset-steps">
+      <li class="done">Request sent<small>${escapeHtml(sent)}</small></li>
+      <li class="current">Staff checks your Student ID<small>About ${hours} hour${hours === 1 ? "" : "s"} left of 24</small></li>
+      <li>You receive a temporary password</li>
+    </ol>
+    <progress max="${RESET_WINDOW_MS}" value="${elapsed}" aria-label="24-hour processing time"></progress>
+    <p class="reset-help">If ID <b>${escapeHtml(saved.studentId)}</b> matches an account, the Registrar will contact you. No reply after 24 hours? Visit the Registrar’s Office.</p>
+    <button class="role-switch" type="button" data-action="forgot-again">Use a different Student ID</button>`;
+  }
+  return `
+    <form class="login-card" id="forgot-form">
+      ${brand()}
+      ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
+      ${body}
+      <button class="role-switch" type="button" data-action="forgot-close">Back to log in</button>
+    </form>`;
+}
+
 function loginView() {
   const identifierLabel = state.loginRole === "staff" ? "Admin email" : "Student ID";
   return `
@@ -128,7 +171,7 @@ function loginView() {
       <div class="login-tint"></div>
       <section class="login-wrap">
         <img class="ustp-logo" src="${assetUrl("9351a8069d56d06b.png")}" alt="USTP">
-        <form class="login-card" id="login-form">
+        ${state.forgot && state.loginRole !== "staff" ? forgotView() : `<form class="login-card" id="login-form">
           ${brand()}
           ${state.notice ? `<p class="wizard-notice" role="alert">${escapeHtml(state.notice)}</p>` : ""}
           <label class="login-field"><span class="field-icon">${assetIcon("77781ba04c06c4f5.png")}</span><input aria-label="${identifierLabel}" name="identifier" placeholder="${identifierLabel}" autocomplete="username" required></label>
@@ -137,7 +180,8 @@ function loginView() {
           </label>
           <button class="login-submit" type="submit">Log In</button>
           <button class="role-switch" type="button" data-action="switch-role">Switch to ${state.loginRole === "staff" ? "Student / Alumni" : "Staff / Admin"}</button>
-        </form>
+          ${state.loginRole === "staff" ? "" : `<button class="role-switch" type="button" data-action="forgot-open">Forgot password?</button>`}
+        </form>`}
       </section>
     </main>`;
 }
@@ -733,6 +777,21 @@ function accountsPage() {
   </div>`;
 }
 
+function resetsPage() {
+  const rows = state.resets || [];
+  const timeLeft = (row) => row.Status !== "Pending" ? "—"
+    : row.MinutesLeft > 0 ? `${Math.ceil(row.MinutesLeft / 60)}h left` : "Overdue";
+  return `<div class="page-scroll account-page">
+    <h1>Password Help</h1>
+    <p>Students who forgot their password. Handle each request within 24 hours.</p>
+    <div class="account-table"><div class="account-head"><b>STUDENT</b><b>CONTACT</b><b>TIME LEFT</b><b>STATUS</b><b>ACTIONS</b></div>
+      ${rows.map((row) => `<div class="account-row"><span>${escapeHtml(row.FullName)}<small>${escapeHtml(row.StudentID)}</small></span><span>${escapeHtml(row.Email)}<small>${escapeHtml(row.ContactNumber || "")}</small></span><span>${timeLeft(row)}</span><em>${escapeHtml(row.Status)}</em><span class="account-actions">
+        ${row.Status === "Pending" ? `<button type="button" class="outline" data-action="reset-review" data-id="${row.ResetID}">Review</button>` : ""}
+      </span></div>`).join("") || "<p>No password requests.</p>"}
+    </div>
+  </div>`;
+}
+
 function modalView() {
   if (!state.modal) return "";
   const { name, reservationId, requestId, logId } = state.modal;
@@ -809,6 +868,20 @@ function modalView() {
       <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="doc-save" data-id="${row.DocTypeID}">Save changes</button></footer>
     </div></div>`;
   }
+  if (name === "Password Request") {
+    const row = (state.resets || []).find((item) => Number(item.ResetID) === Number(state.modal.resetId));
+    if (!row) return "";
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal action-modal refund-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Verify and reset password</h2>
+      <p>Ask <b>${escapeHtml(row.FullName)}</b> to show or send their school ID, then type the Student ID from it.</p>
+      <label class="field"><span>Student ID from their school ID</span><input name="verifyStudentId" maxlength="30" autocomplete="off" value="${escapeHtml(state.modal.studentId || "")}"></label>
+      <label class="field"><span>Temporary password (at least 8 characters)</span><input name="tempPassword" type="text" maxlength="72" autocomplete="off" value="${escapeHtml(state.modal.password || "")}"></label>
+      <p>Send the password privately and ask them to change it from their Profile.</p>
+      ${error}
+      <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="danger" data-action="reset-resolve" data-value="reject" data-id="${row.ResetID}">Reject</button><button type="button" class="primary" data-action="reset-resolve" data-value="complete" data-id="${row.ResetID}">Reset password</button></footer>
+    </div></div>`;
+  }
   if (name === "Reset Password") {
     const target = (state.accounts || []).find((row) => Number(row.UserID) === Number(state.modal.userId));
     if (!target) return "";
@@ -873,6 +946,7 @@ function pageView() {
   if (state.page === "profile") return profilePage();
   if (state.page === "help") return helpPage();
   if (state.page === "logs") return logsPage();
+  if (state.page === "resets" && state.role === "staff") return resetsPage();
   if (state.page === "refunds" && String(state.user?.Role).toLowerCase() === "admin") return refundsPage();
   if (state.page === "documents" && String(state.user?.Role).toLowerCase() === "admin") return documentsPage();
   if (state.page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") return accountsPage();
@@ -903,7 +977,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Edit Document", "Add Schedule Slot"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
+  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Password Request", "Edit Document", "Add Schedule Slot"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
@@ -969,6 +1043,8 @@ async function loadPageData(page = state.page) {
     state.profileData = profile.user;
     state.user = profile.user;
     state.requests = requests;
+  } else if (page === "resets" && state.role === "staff") {
+    state.resets = await apiRequest("/api/login");
   } else if (page === "logs") {
     state.logs = await apiRequest("/api/logs");
   } else if (page === "documents" && String(state.user?.Role).toLowerCase() === "admin") {
@@ -1164,6 +1240,27 @@ app.addEventListener("change", (event) => {
 
 app.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (event.target.id === "forgot-form") {
+    const form = event.target;
+    const studentId = String(new FormData(form).get("studentId") || "").trim();
+    if (!studentId) return;
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await apiRequest("/api/login", { method: "POST", body: { action: "forgot", studentId } });
+      state.resetSent = { studentId, sentAt: Date.now() };
+      try {
+        window.localStorage.setItem(RESET_KEY, JSON.stringify(state.resetSent));
+      } catch {
+        /* storage blocked: progress still shows until the page is refreshed */
+      }
+      state.notice = "";
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+    return;
+  }
   if (event.target.id === "schedule-add-form") {
     const form = event.target;
     if (!form.reportValidity()) return;
@@ -1454,6 +1551,40 @@ app.addEventListener("click", async (event) => {
     input.type = visible ? "text" : "password";
     button.setAttribute("aria-label", visible ? "Hide password" : "Show password");
     button.setAttribute("aria-pressed", String(visible));
+  } else if (action === "forgot-open" || action === "forgot-close") {
+    state.forgot = action === "forgot-open";
+    state.notice = "";
+    render();
+  } else if (action === "forgot-again") {
+    state.resetSent = null;
+    try {
+      window.localStorage.removeItem(RESET_KEY);
+    } catch {
+      /* nothing saved */
+    }
+    render();
+  } else if (action === "reset-review") {
+    state.modal = { name: "Password Request", resetId: Number(button.dataset.id) };
+    state.notice = "";
+    render();
+  } else if (action === "reset-resolve") {
+    const complete = button.dataset.value === "complete";
+    const studentId = document.querySelector('[name="verifyStudentId"]').value.trim();
+    const password = document.querySelector('[name="tempPassword"]').value;
+    try {
+      await apiRequest("/api/login", {
+        method: "PATCH",
+        body: { action: button.dataset.value, resetId: Number(button.dataset.id), studentId, password },
+      });
+      state.modal = null;
+      state.notice = complete ? "Password reset. Send it to the student privately." : "Request rejected.";
+      await loadPageData("resets");
+    } catch (error) {
+      state.notice = error.message;
+      // Keep what was typed when the modal redraws with the error.
+      if (state.modal) state.modal = { ...state.modal, studentId, password };
+    }
+    render();
   } else if (action === "switch-role") {
     selectLoginPortal(state.loginRole === "staff" ? "student" : "staff");
   } else if (action === "dismiss-missed") {

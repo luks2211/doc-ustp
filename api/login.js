@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { getPool } from "./_db.js";
 import { createSession, publicUser, setSessionCookie } from "./_auth.js";
-import { readBody, requireMethod, sendError } from "./_http.js";
+import { readBody, sendError } from "./_http.js";
+import { handleForgot, handleResetReview } from "./_resets.js";
 
 const studentRoles = ["student", "alumni"];
 const staffRoles = ["staff", "admin"];
@@ -28,9 +29,15 @@ export async function findUserForLogin(pool, portal, identifier) {
 }
 
 export default async function handler(req, res) {
-  if (!requireMethod(req, res, "POST")) return;
+  if (req.method === "GET" || req.method === "PATCH") return handleResetReview(req, res);
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST, PATCH");
+    return res.status(405).json({ error: "GET, POST or PATCH only" });
+  }
   try {
-    const { identifier, password, portal = "student" } = readBody(req);
+    const body = readBody(req);
+    if (body.action === "forgot") return handleForgot(res, body);
+    const { identifier, password, portal = "student" } = body;
     if (typeof identifier !== "string" || !identifier.trim() || typeof password !== "string" || !password) {
       return res.status(400).json({ error: "Enter your ID and password." });
     }
