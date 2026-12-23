@@ -2480,3 +2480,11 @@ h1 {
 /* reservations: "All dates" button next to the week strip */
 .mini-calendar .all-dates { width: 6%; min-width: 64px; }
 .mini-calendar .date-filter-note { margin: 10px 0 0; }
+
+/* reservations: week arrows + "Go to date" picker */
+.mini-calendar .week-strip { align-items: center; gap: 6px; }
+.mini-calendar .week-strip .week-arrow { width: 34px; height: 44px; min-width: 34px; border: 0; background: transparent; font-size: 30px; line-height: 1; color: #1a2456; cursor: pointer; }
+.mini-calendar .week-strip .week-arrow:hover { color: #d29a1a; }
+.mini-calendar .week-strip > button:not(.week-arrow) { flex: 1 1 0; width: auto; min-width: 56px; }
+.mini-calendar .date-jump { display: inline-flex; align-items: center; gap: 10px; margin: 12px 0 0 4px; font-weight: 700; color: #1a2456; }
+.mini-calendar .date-jump input { padding: 8px 10px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; }
