@@ -434,8 +434,8 @@ function reservationCard(reservation) {
   return `<article class="reservation-card${reservation.archived ? " archived" : ""}${reservation.missed ? " missed" : ""}" data-reservation="${reservation.id}">
     <div><small>${escapeHtml(reservation.docTypeName || "Document")} × ${escapeHtml(reservation.copies || 1)}</small>
       <b>${date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
-      <small>${staff ? `${escapeHtml([reservation.fullName || "Requester", reservation.studentId].filter(Boolean).join(" · "))} · ` : ""}${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
-    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status === "Claimed" ? "Released" : reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
+      <small>${staff ? `${escapeHtml([reservation.fullName || "Requester", reservation.studentId, isNotClaimed(reservation) ? reservation.email : ""].filter(Boolean).join(" · "))} · ` : ""}${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
+    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status === "Claimed" ? "Released" : reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed${staff ? ` · ${daysOverdue(reservation)} day${daysOverdue(reservation) === 1 ? "" : "s"} overdue` : ""}</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
     <div class="row-actions">
       ${staff && reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Release Document?" data-reservation="${reservation.id}">Released</button>` : ""}
       ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
@@ -460,13 +460,43 @@ function requestCard(request, staff = false) {
   </article>`;
 }
 
+const NOT_CLAIMED = "Not claimed";
+
+// Reserved past its claim date (missed) or already archived as a no-show.
+function isNotClaimed(reservation) {
+  return Boolean(reservation.missed) || reservation.status === "Archived";
+}
+
+function daysOverdue(reservation) {
+  if (!reservation.date) return 0;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+  const diff = Math.round((new Date(`${today}T12:00:00`) - new Date(`${String(reservation.date).slice(0, 10)}T12:00:00`)) / 86400000);
+  return Math.max(diff, 0);
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function notClaimedCsv(rows) {
+  const header = ["Name", "Student ID", "Email", "Document", "Copies", "Claim date", "Claim time", "Days overdue", "Status", "Request #"];
+  const lines = rows.map((row) => [
+    row.fullName, row.studentId, row.email, row.docTypeName, row.copies,
+    String(row.date || "").slice(0, 10), String(row.time || "").slice(0, 5), daysOverdue(row),
+    row.status === "Archived" ? "Archived" : "Not claimed", row.requestId,
+  ].map(csvCell).join(","));
+  return [header.join(","), ...lines].join("\r\n");
+}
+
 function reservationsPage() {
   const staff = state.role === "staff";
-  const filters = ["All", "Reserved", "Released", "Archived", "Cancelled"];
+  const filters = staff ? ["All", "Reserved", "Released", NOT_CLAIMED, "Archived", "Cancelled"] : ["All", "Reserved", "Released", "Archived", "Cancelled"];
   const query = state.reservationSearch.trim().toLowerCase();
   const visible = state.reservations.filter((reservation) => {
     const matchesSearch = !query || `${reservation.docTypeName} ${reservation.purpose} ${reservation.fullName} ${reservation.requestId} ${reservation.status}`.toLowerCase().includes(query);
-    const matchesFilter = state.reservationsFilter === "All" || reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter);
+    const matchesFilter = state.reservationsFilter === "All"
+      || (state.reservationsFilter === NOT_CLAIMED ? isNotClaimed(reservation) : reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter));
     const matchesDate = !state.reservationDateFilter || reservation.date === state.reservationDateFilter;
     return matchesSearch && matchesFilter && matchesDate;
   });
@@ -488,8 +518,9 @@ function reservationsPage() {
     ${!staff ? `<div class="next-claim"><small>NEXT CLAIM</small><strong>${nextClaim ? formatDate(new Date(`${nextClaim.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric" }) : "No active claim"}</strong><span>${nextClaim ? formatSlotTime(nextClaim.time) : "Submit a request to book a slot"}</span><em>${nextClaim ? escapeHtml(nextClaim.status) : "—"}</em></div>` : `<div class="mini-calendar"><b>Select Date <span>- ${formatDate(state.reservationDate, { month: "long", year: "numeric" })}</span></b><div class="week-strip"><button type="button" class="week-arrow" data-action="reservation-week" data-dir="-1" aria-label="Previous week">‹</button><button type="button" class="all-dates${state.reservationDateFilter ? "" : " selected"}" data-action="reservation-date-clear"><small>ALL</small><strong>•</strong></button>${miniCalendar}<button type="button" class="week-arrow" data-action="reservation-week" data-dir="1" aria-label="Next week">›</button></div><label class="date-jump"><span>Go to date</span><input type="date" data-date-jump value="${state.reservationDateFilter || ""}" aria-label="Pick a date"></label>${state.reservationDateFilter ? `<p class="date-filter-note">Showing ${escapeHtml(formatDate(new Date(`${state.reservationDateFilter}T12:00:00`), { weekday: "long", month: "long", day: "numeric", year: "numeric" }))} only · click <b>ALL</b> or the same day again to see every date.</p>` : ""}</div>`}
     ${pendingRequests.length ? `<section class="reservation-list"><h2>${staff ? "Requests awaiting payment review" : "Requests awaiting payment"}</h2>${pendingRequests.map((request) => requestCard(request, staff)).join("")}</section>` : ""}
     <div class="filters"><input type="search" placeholder="Search" aria-label="Search reservations" data-search="reservations" value="${escapeHtml(state.reservationSearch)}">
-      ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}</button>`).join("")}
+      ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}${filter === NOT_CLAIMED ? ` (${state.reservations.filter(isNotClaimed).length})` : ""}</button>`).join("")}
     </div>
+    ${staff && state.reservationsFilter === NOT_CLAIMED ? `<div class="no-show-bar"><span>${visible.length} ${visible.length === 1 ? "person has" : "people have"} not claimed their document.</span><button type="button" class="outline" data-action="export-not-claimed"${visible.length ? "" : " disabled"}>Download list (CSV)</button></div>` : ""}
     <div class="reservation-list">${visible.length ? visible.map(reservationCard).join("") : "<p>No reservations match your search.</p>"}</div>
     ${!staff && state.refunds.length ? `<section class="reservation-list refund-list"><h2>My refund requests</h2>${state.refunds.map(refundCard).join("")}</section>` : ""}
   </div>`;
@@ -1617,6 +1648,19 @@ app.addEventListener("click", async (event) => {
       }
     }
     render();
+  } else if (action === "export-not-claimed") {
+    const query = state.reservationSearch.trim().toLowerCase();
+    const rows = state.reservations.filter((row) => isNotClaimed(row)
+      && (!state.reservationDateFilter || row.date === state.reservationDateFilter)
+      && (!query || `${row.docTypeName} ${row.purpose} ${row.fullName} ${row.requestId} ${row.status}`.toLowerCase().includes(query)));
+    const blob = new Blob(["\ufeff", notClaimedCsv(rows)], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `not-claimed-${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date())}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } else if (action === "reservation-filter") {
     state.reservationsFilter = button.dataset.value;
     render();
