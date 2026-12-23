@@ -57,6 +57,8 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: "Staff access is required." });
   }
   const body = readBody(req);
+  if (body.action === "create") return createSlot(req, res, user, body);
+
   const scheduleId = parseId(body.scheduleId);
   const maxSlots = Number(body.maxSlots);
   const isClosed = body.isClosed === true;
@@ -113,5 +115,79 @@ export default async function handler(req, res) {
     return res.status(result.pending ? 202 : 200).json(result);
   } catch (error) {
     return sendError(res, error, error.status || 500);
+  }
+}
+
+// Add a new claim slot (one hour long). Admin: created at once. Staff: waits in Action Logs for approval.
+export function parseNewSlot(body, today) {
+  const docTypeId = parseId(body.docTypeId);
+  const date = typeof body.date === "string" ? body.date : "";
+  const time = typeof body.time === "string" ? body.time : "";
+  const maxSlots = Number(body.maxSlots);
+  if (!docTypeId) return { error: "Choose a document type." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+    return { error: "Choose a valid date." };
+  }
+  if (date < today) return { error: "The date cannot be in the past." };
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: "Choose a valid start time." };
+  if (!Number.isInteger(maxSlots) || maxSlots < 1 || maxSlots > 50) {
+    return { error: "Capacity must be a whole number from 1 to 50." };
+  }
+  return { slot: { docTypeId, date, time: `${time}:00`, maxSlots } };
+}
+
+async function createSlot(req, res, user, body) {
+  const parsed = parseNewSlot(body, manilaToday());
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const { slot } = parsed;
+  const isAdmin = user.role === "admin";
+  const reason = cleanText(body.reason, 255);
+  if (!isAdmin && !reason) return res.status(400).json({ error: "Add a reason for the new schedule slot." });
+
+  try {
+    const result = await withTransaction(async (connection) => {
+      const [types] = await connection.execute("SELECT DocTypeName FROM DocumentType WHERE DocTypeID = ?", [slot.docTypeId]);
+      if (!types.length) {
+        const error = new Error("Document type not found.");
+        error.status = 404;
+        throw error;
+      }
+      const [dupes] = await connection.execute(
+        "SELECT ScheduleID FROM Schedule WHERE DocTypeID = ? AND AvailableDate = ? AND SlotStart = ?",
+        [slot.docTypeId, slot.date, slot.time],
+      );
+      if (dupes.length) {
+        const error = new Error("That document already has a slot on this date and time.");
+        error.status = 409;
+        throw error;
+      }
+      const label = `${types[0].DocTypeName} · ${slot.date} ${slot.time.slice(0, 5)} · capacity ${slot.maxSlots}`;
+      let targetId = slot.docTypeId;
+      if (isAdmin) {
+        const [inserted] = await connection.execute(
+          "INSERT INTO Schedule (DocTypeID, CreatedByStaffID, AvailableDate, SlotStart, MaxSlots) VALUES (?, ?, ?, ?, ?)",
+          [slot.docTypeId, user.userId, slot.date, slot.time, slot.maxSlots],
+        );
+        targetId = inserted.insertId;
+      }
+      const [logResult] = await connection.execute(
+        `INSERT INTO ActionLog
+           (StaffID, AdminID, TargetType, TargetID, ActionType, Reason, Status, ReviewedAt, ActionData)
+         VALUES (?, ?, 'Schedule', ?, 'Add', ?, ?, ?, ?)`,
+        [
+          user.userId,
+          isAdmin ? user.userId : null,
+          targetId,
+          `New slot: ${label}${reason ? ` — ${reason}` : ""}`.slice(0, 255),
+          isAdmin ? "Approved" : "Pending",
+          isAdmin ? new Date() : null,
+          JSON.stringify({ kind: "create-slot", ...slot }),
+        ],
+      );
+      return { logId: logResult.insertId, pending: !isAdmin, scheduleId: isAdmin ? targetId : null };
+    });
+    return res.status(result.pending ? 202 : 201).json(result);
+  } catch (error) {
+    return sendError(res, error, error.status || (error.code === "ER_DUP_ENTRY" ? 409 : 500));
   }
 }

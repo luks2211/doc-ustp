@@ -52,7 +52,7 @@ export default async function handler(req, res) {
   try {
     const result = await withTransaction(async (connection) => {
       const [rows] = await connection.execute(
-        `SELECT LogID, TargetType, TargetID, Status, ActionData
+        `SELECT LogID, StaffID, TargetType, TargetID, Status, ActionData
          FROM ActionLog WHERE LogID = ? FOR UPDATE`,
         [logId],
       );
@@ -63,7 +63,23 @@ export default async function handler(req, res) {
         throw error;
       }
 
-      if (decision === "Approved" && log.TargetType === "Schedule") {
+      // A staff member's new slot is only created once the admin approves it.
+      const createData = typeof log.ActionData === "string" ? JSON.parse(log.ActionData || "null") : log.ActionData;
+      if (decision === "Approved" && log.TargetType === "Schedule" && createData?.kind === "create-slot") {
+        const [exists] = await connection.execute(
+          "SELECT ScheduleID FROM Schedule WHERE DocTypeID = ? AND AvailableDate = ? AND SlotStart = ?",
+          [createData.docTypeId, createData.date, createData.time],
+        );
+        if (exists.length) {
+          const error = new Error("That slot already exists. Reject this request.");
+          error.status = 409;
+          throw error;
+        }
+        await connection.execute(
+          "INSERT INTO Schedule (DocTypeID, CreatedByStaffID, AvailableDate, SlotStart, MaxSlots) VALUES (?, ?, ?, ?, ?)",
+          [createData.docTypeId, log.StaffID, createData.date, createData.time, createData.maxSlots],
+        );
+      } else if (decision === "Approved" && log.TargetType === "Schedule") {
         const action = typeof log.ActionData === "string" ? JSON.parse(log.ActionData) : log.ActionData;
         const scheduleId = parseId(action?.scheduleId);
         const maxSlots = Number(action?.maxSlots);

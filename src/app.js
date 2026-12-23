@@ -63,6 +63,7 @@ const state = {
   reservationSearch: "",
   reservationDate: new Date(),
   rescheduleReason: "",
+  logType: "",
   reservationDateFilter: null, // "YYYY-MM-DD" while a day is picked in the reservations strip
   reservations: [],
   logFilter: "All",
@@ -425,7 +426,10 @@ function schedulePage() {
         ${types.map(([id, name]) => `<option value="${escapeHtml(id)}"${String(state.scheduleDocType) === id ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}
       </select></label>`
     : "";
-  return `<div class="page-scroll"><h1>Schedule Available</h1>${filter}${calendarView(state.role)}</div>`;
+  const addButton = state.role === "staff"
+    ? `<button type="button" class="primary add-slot-button" data-action="open-add-slot">+ Add schedule slot</button>`
+    : "";
+  return `<div class="page-scroll"><div class="schedule-head"><h1>Schedule Available</h1>${addButton}</div>${filter}${calendarView(state.role)}</div>`;
 }
 
 function reservationCard(reservation) {
@@ -436,11 +440,11 @@ function reservationCard(reservation) {
   return `<article class="reservation-card${reservation.archived ? " archived" : ""}${reservation.missed ? " missed" : ""}" data-reservation="${reservation.id}">
     <div><small>${escapeHtml(reservation.docTypeName || "Document")} × ${escapeHtml(reservation.copies || 1)}</small>
       <b>${date} · ${escapeHtml(formatSlotTime(reservation.time) || "Time unavailable")}</b>
-      <small>${staff ? `${escapeHtml([reservation.fullName || "Requester", reservation.studentId].filter(Boolean).join(" · "))} · ` : ""}${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
-    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status === "Claimed" ? "Released" : reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
+      <small>${staff ? `${escapeHtml([reservation.fullName || "Requester", reservation.studentId, isNotClaimed(reservation) ? reservation.email : ""].filter(Boolean).join(" · "))} · ` : ""}${escapeHtml(reservation.purpose || "")} · Request #${escapeHtml(reservation.requestId)}</small></div>
+    <div class="badges">${staff ? `<span class="paid">${escapeHtml(reservation.paymentStatus || (reservation.paid ? "Paid" : "Unpaid"))} · ${escapeHtml(reservation.paymentMethod || "")}</span>` : ""}<span>${escapeHtml(reservation.status === "Claimed" ? "Released" : reservation.status)}</span>${reservation.missed ? `<span class="missed-badge">Not claimed${staff ? ` · ${daysOverdue(reservation)} day${daysOverdue(reservation) === 1 ? "" : "s"} overdue` : ""}</span>` : ""}${reservation.pendingChange ? `<span class="pending-badge">Awaiting admin approval</span>` : ""}${reservation.refundStatus && !staff ? `<span class="refund-badge ${escapeHtml(reservation.refundStatus.toLowerCase())}">Refund ${escapeHtml(reservation.refundStatus.toLowerCase())}</span>` : ""}</div>
     <div class="row-actions">
       ${staff && reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Release Document?" data-reservation="${reservation.id}">Released</button>` : ""}
-      ${reservation.status === "Reserved" ? `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>
+      ${reservation.status === "Reserved" ? `${reservation.pendingChange ? "" : `<button type="button" class="primary" data-action="open-modal" data-name="Reservations Edit Window" data-reservation="${reservation.id}">Reschedule</button>`}
       <button type="button" class="outline" data-action="open-modal" data-name="Reservation Cancel Window" data-reservation="${reservation.id}">Cancel</button>` : ""}
       ${!staff && reservation.refundable ? `<button type="button" class="primary" data-action="open-refund-request" data-item="${reservation.requestItemId}">Request refund</button>` : ""}
     </div>
@@ -462,13 +466,43 @@ function requestCard(request, staff = false) {
   </article>`;
 }
 
+const NOT_CLAIMED = "Not claimed";
+
+// Reserved past its claim date (missed) or already archived as a no-show.
+function isNotClaimed(reservation) {
+  return Boolean(reservation.missed) || reservation.status === "Archived";
+}
+
+function daysOverdue(reservation) {
+  if (!reservation.date) return 0;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+  const diff = Math.round((new Date(`${today}T12:00:00`) - new Date(`${String(reservation.date).slice(0, 10)}T12:00:00`)) / 86400000);
+  return Math.max(diff, 0);
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function notClaimedCsv(rows) {
+  const header = ["Name", "Student ID", "Email", "Document", "Copies", "Claim date", "Claim time", "Days overdue", "Status", "Request #"];
+  const lines = rows.map((row) => [
+    row.fullName, row.studentId, row.email, row.docTypeName, row.copies,
+    String(row.date || "").slice(0, 10), String(row.time || "").slice(0, 5), daysOverdue(row),
+    row.status === "Archived" ? "Archived" : "Not claimed", row.requestId,
+  ].map(csvCell).join(","));
+  return [header.join(","), ...lines].join("\r\n");
+}
+
 function reservationsPage() {
   const staff = state.role === "staff";
-  const filters = ["All", "Reserved", "Released", "Archived", "Cancelled"];
+  const filters = staff ? ["All", "Reserved", "Released", NOT_CLAIMED, "Archived", "Cancelled"] : ["All", "Reserved", "Released", "Archived", "Cancelled"];
   const query = state.reservationSearch.trim().toLowerCase();
   const visible = state.reservations.filter((reservation) => {
     const matchesSearch = !query || `${reservation.docTypeName} ${reservation.purpose} ${reservation.fullName} ${reservation.requestId} ${reservation.status}`.toLowerCase().includes(query);
-    const matchesFilter = state.reservationsFilter === "All" || reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter);
+    const matchesFilter = state.reservationsFilter === "All"
+      || (state.reservationsFilter === NOT_CLAIMED ? isNotClaimed(reservation) : reservation.status === (state.reservationsFilter === "Released" ? "Claimed" : state.reservationsFilter));
     const matchesDate = !state.reservationDateFilter || reservation.date === state.reservationDateFilter;
     return matchesSearch && matchesFilter && matchesDate;
   }).sort((a, b) => (state.reservationSort === "asc" ? 1 : -1) * (`${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`) || a.id - b.id));
@@ -490,12 +524,13 @@ function reservationsPage() {
     ${!staff ? `<div class="next-claim"><small>NEXT CLAIM</small><strong>${nextClaim ? formatDate(new Date(`${nextClaim.date}T12:00:00`), { weekday: "long", month: "long", day: "numeric" }) : "No active claim"}</strong><span>${nextClaim ? formatSlotTime(nextClaim.time) : "Submit a request to book a slot"}</span><em>${nextClaim ? escapeHtml(nextClaim.status) : "—"}</em></div>` : `<div class="mini-calendar"><b>Select Date <span>- ${formatDate(state.reservationDate, { month: "long", year: "numeric" })}</span></b><div class="week-strip"><button type="button" class="week-arrow" data-action="reservation-week" data-dir="-1" aria-label="Previous week">‹</button><button type="button" class="all-dates${state.reservationDateFilter ? "" : " selected"}" data-action="reservation-date-clear"><small>ALL</small><strong>•</strong></button>${miniCalendar}<button type="button" class="week-arrow" data-action="reservation-week" data-dir="1" aria-label="Next week">›</button></div><label class="date-jump"><span>Go to date</span><input type="date" data-date-jump value="${state.reservationDateFilter || ""}" aria-label="Pick a date"></label>${state.reservationDateFilter ? `<p class="date-filter-note">Showing ${escapeHtml(formatDate(new Date(`${state.reservationDateFilter}T12:00:00`), { weekday: "long", month: "long", day: "numeric", year: "numeric" }))} only · click <b>ALL</b> or the same day again to see every date.</p>` : ""}</div>`}
     ${pendingRequests.length ? `<section class="reservation-list"><h2>${staff ? "Requests awaiting payment review" : "Requests awaiting payment"}</h2>${pendingRequests.map((request) => requestCard(request, staff)).join("")}</section>` : ""}
     <div class="filters"><input type="search" placeholder="Search" aria-label="Search reservations" data-search="reservations" value="${escapeHtml(state.reservationSearch)}">
-      ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}</button>`).join("")}
+      ${filters.map((filter) => `<button type="button" class="${state.reservationsFilter === filter ? "selected" : ""}" data-action="reservation-filter" data-value="${escapeHtml(filter)}">${filter}${filter === NOT_CLAIMED ? ` (${state.reservations.filter(isNotClaimed).length})` : ""}</button>`).join("")}
       <label class="schedule-filter"><span>Sort by date</span><select data-reservation-sort>
         <option value="desc"${state.reservationSort === "desc" ? " selected" : ""}>Descending (latest first)</option>
         <option value="asc"${state.reservationSort === "asc" ? " selected" : ""}>Ascending (earliest first)</option>
       </select></label>
     </div>
+    ${staff && state.reservationsFilter === NOT_CLAIMED ? `<div class="no-show-bar"><span>${visible.length} ${visible.length === 1 ? "person has" : "people have"} not claimed their document.</span><button type="button" class="outline" data-action="export-not-claimed"${visible.length ? "" : " disabled"}>Download list (CSV)</button></div>` : ""}
     <div class="reservation-list">${visible.length ? visible.map(reservationCard).join("") : "<p>No reservations match your search.</p>"}</div>
     ${!staff && state.refunds.length ? `<section class="reservation-list refund-list"><h2>My refund requests</h2>${state.refunds.map(refundCard).join("")}</section>` : ""}
   </div>`;
@@ -586,21 +621,65 @@ function helpPage() {
   </div>`;
 }
 
+function parseLogData(row) {
+  let data = row.actionData;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { data = null; }
+  }
+  return data && typeof data === "object" ? data : null;
+}
+
+function logSlotLabel(slot) {
+  return slot ? `${formatDate(new Date(`${slot.date}T12:00:00`), { month: "short", day: "numeric" })} ${formatSlotTime(slot.time)}` : "—";
+}
+
+// Plain-language title and detail line for an Action Logs row.
+function logSummary(row) {
+  const data = parseLogData(row) || {};
+  const who = data.requester ? ` · ${data.requester}` : "";
+  const when = data.date ? `${logSlotLabel(data)}` : "";
+  if (data.kind === "reschedule") {
+    return { title: `Reschedule reservation #${data.reservationId}`, detail: `${logSlotLabel(data.from)} → ${logSlotLabel(data.to)}` };
+  }
+  if (data.kind === "release") {
+    return { title: `Released document${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
+  }
+  if (data.kind === "cancel") {
+    return { title: `Cancelled reservation #${data.reservationId}${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
+  }
+  if (data.kind === "payment") {
+    return { title: `Payment ${String(data.status || "").toLowerCase()} · request #${data.requestId}${who}`, detail: data.method || "" };
+  }
+  if (row.targetType === "Schedule" && data.maxSlots !== undefined) {
+    return { title: `Schedule slot #${row.targetId}`, detail: `Capacity ${data.maxSlots} · ${data.isClosed ? "closed" : "open"}` };
+  }
+  return { title: `${row.action} ${String(row.targetType).toLowerCase()} #${row.targetId}`, detail: "" };
+}
+
+function logDetails(row) {
+  const { title, detail } = logSummary(row);
+  const reason = escapeHtml(row.reason || "");
+  return `<b>${escapeHtml(title)}</b>${detail ? `<br>${escapeHtml(detail)}` : ""}<br><small>${reason}</small>`;
+}
+
 function logsPage() {
   const filters = ["All", "Pending", "Approved", "Rejected"];
   const query = (state.logSearch || "").trim().toLowerCase();
   const visibleLogs = state.logs.filter((row) => {
     const matchesFilter = state.logFilter === "All" || row.decision === state.logFilter;
-    const matchesSearch = !query || `${row.staffName} ${row.action} ${row.targetType} ${row.reason} ${row.decision}`.toLowerCase().includes(query);
-    return matchesFilter && matchesSearch;
+    const summary = logSummary(row);
+    const matchesSearch = !query || `${row.staffName} ${row.action} ${row.targetType} ${row.reason} ${row.decision} ${summary.title} ${summary.detail}`.toLowerCase().includes(query);
+    const matchesType = !state.logType || row.targetType === state.logType;
+    return matchesFilter && matchesSearch && matchesType;
   });
   const canReview = String(state.user?.Role).toLowerCase() === "admin";
   return `<div class="logs page-scroll"><h1>Action Logs</h1><div class="log-tools">
     <div>${filters.map((filter) => `<button type="button" class="${state.logFilter === filter ? "selected" : ""}" data-action="log-filter" data-value="${filter}">${filter}</button>`).join("")}</div>
+    <select data-log-type aria-label="Filter by type">${[["", "All types"], ["Request", "Payments"], ["Reservation", "Reservations"], ["Schedule", "Schedules"]].map(([value, label]) => `<option value="${value}"${state.logType === value ? " selected" : ""}>${label}</option>`).join("")}</select>
     <input type="search" placeholder="Search" aria-label="Search action logs" data-search="logs" value="${escapeHtml(state.logSearch || "")}">
   </div><div class="log-table"><div class="log-head"><b>STAFF</b><b>ACTION</b><b>TYPE</b><b>DETAILS</b><b>DATE</b><b>DECISION</b></div>
-    ${visibleLogs.map((row) => `<div class="log-row"><span><i>${escapeHtml(String(row.staffName || "S").slice(0, 1))}</i>${escapeHtml(row.staffName || "Staff")}</span><b>${escapeHtml(row.action)}</b><b>${escapeHtml(row.targetType)}</b><span>${escapeHtml(row.reason)}</span><span>${escapeHtml(row.loggedAt || "")}</span><span>
-      ${canReview && row.decision === "Pending" ? `<button type="button" class="primary" data-action="log-decision" data-log-id="${row.logId}" data-decision="Approved">Approve</button><button type="button" class="outline" data-action="log-decision" data-log-id="${row.logId}" data-decision="Rejected">Reject</button>` : `<em class="${escapeHtml(String(row.decision).toLowerCase())}">${escapeHtml(row.decision)}</em>`}
+    ${visibleLogs.map((row) => `<div class="log-row"><span><i>${escapeHtml(String(row.staffName || "S").slice(0, 1))}</i>${escapeHtml(row.staffName || "Staff")}</span><b>${escapeHtml(row.action)}</b><b>${escapeHtml(row.targetType)}</b><span>${logDetails(row)}</span><span>${escapeHtml(row.loggedAt || "")}</span><span>
+      ${canReview && row.decision === "Pending" ? `<button type="button" class="primary" data-action="log-decision" data-log-id="${row.logId}" data-decision="Approved">${parseLogData(row)?.applied ? "Acknowledge" : "Approve"}</button><button type="button" class="outline" data-action="log-decision" data-log-id="${row.logId}" data-decision="Rejected">${parseLogData(row)?.applied ? "Flag" : "Reject"}</button>` : `<em class="${escapeHtml(String(row.decision).toLowerCase())}">${escapeHtml(row.decision)}</em>`}
     </span></div>`).join("") || "<p>No action logs match your search.</p>"}
   </div></div>`;
 }
@@ -657,6 +736,28 @@ function accountsPage() {
 function modalView() {
   if (!state.modal) return "";
   const { name, reservationId, requestId, logId } = state.modal;
+  if (name === "Add Schedule Slot") {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+    const isAdmin = String(state.user?.Role).toLowerCase() === "admin";
+    const draft = state.modal.draft || {};
+    const types = state.modal.types || [];
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal alert-modal schedule-edit-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Add schedule slot</h2>
+      <p>Open a new one-hour claim slot for a document.${isAdmin ? "" : " The admin must approve it before students can book it."}</p>
+      <form id="schedule-add-form">
+        <label class="field" for="add-doc"><span>Document type</span><select id="add-doc" name="docTypeId" required>
+          ${types.map((type) => `<option value="${type.DocTypeID}"${String(draft.docTypeId ?? state.scheduleDocType) === String(type.DocTypeID) ? " selected" : ""}>${escapeHtml(type.DocTypeName)}</option>`).join("")}
+        </select></label>
+        <label class="field" for="add-date"><span>Date</span><input id="add-date" type="date" name="date" min="${today}" value="${escapeHtml(draft.date || today)}" required></label>
+        <label class="field" for="add-time"><span>Start time (one hour long)</span><input id="add-time" type="time" name="time" step="900" value="${escapeHtml(draft.time || "09:00")}" required></label>
+        <label class="field" for="add-cap"><span>Capacity (1–50 students)</span><input id="add-cap" type="number" name="maxSlots" min="1" max="50" value="${escapeHtml(draft.maxSlots || 30)}" required></label>
+        <label class="field" for="add-reason"><span>Reason${isAdmin ? " (optional)" : " (required)"}</span><textarea id="add-reason" name="reason" maxlength="150"${isAdmin ? "" : " required"}>${escapeHtml(draft.reason || "")}</textarea></label>
+        ${error}
+        <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="submit" class="primary">${isAdmin ? "Create slot" : "Send for approval"}</button></footer>
+      </form>
+    </div></div>`;
+  }
   if (name === "Schedule Edit Window") {
     const slot = state.schedules.find((item) => Number(item.ScheduleID) === Number(state.modal.scheduleId));
     if (!slot) return "";
@@ -802,7 +903,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Edit Document"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
+  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Edit Document", "Add Schedule Slot"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
     ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
@@ -1041,7 +1142,10 @@ app.addEventListener("change", (event) => {
     render();
     return;
   }
-  if (target.matches("[data-schedule-doctype]")) {
+  if (target.matches("[data-log-type]")) {
+    state.logType = target.value;
+    render();
+  } else if (target.matches("[data-schedule-doctype]")) {
     state.scheduleDocType = target.value;
     state.calendars.schedule.scheduleId = null;
     render();
@@ -1060,6 +1164,42 @@ app.addEventListener("change", (event) => {
 
 app.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (event.target.id === "schedule-add-form") {
+    const form = event.target;
+    if (!form.reportValidity()) return;
+    const data = new FormData(form);
+    const draft = Object.fromEntries(data.entries());
+    try {
+      const result = await apiRequest("/api/schedules", {
+        method: "POST",
+        body: {
+          action: "create",
+          docTypeId: Number(draft.docTypeId),
+          date: draft.date,
+          time: draft.time,
+          maxSlots: Number(draft.maxSlots),
+          reason: draft.reason,
+        },
+      });
+      state.modal = null;
+      state.scheduleDocType = String(draft.docTypeId);
+      state.notice = result.pending
+        ? "New slot sent to an administrator for approval."
+        : "Schedule slot created.";
+    } catch (error) {
+      state.modal = { ...state.modal, draft };
+      state.notice = error.message;
+      render();
+      return;
+    }
+    try {
+      await loadPageData("schedule");
+    } catch (error) {
+      state.notice += ` Availability could not be refreshed: ${error.message}`;
+    }
+    render();
+    return;
+  }
   if (event.target.id === "schedule-edit-form") {
     const form = event.target;
     if (!form.reportValidity()) return;
@@ -1391,6 +1531,15 @@ app.addEventListener("click", async (event) => {
   } else if (action === "select-time") {
     state.calendars[button.dataset.calendar].scheduleId = Number(button.dataset.scheduleId);
     render();
+  } else if (action === "open-add-slot") {
+    state.notice = "";
+    try {
+      const types = await apiRequest("/api/doctypes");
+      state.modal = { name: "Add Schedule Slot", types };
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
   } else if (action === "schedule-continue") {
     state.notice = "";
     const reschedulingReservation = button.dataset.calendar === "modal" && state.modal?.reservationId;
@@ -1413,11 +1562,13 @@ app.addEventListener("click", async (event) => {
               reason: state.rescheduleReason,
               reservationId: state.modal.reservationId,
               scheduleId,
+              reason: state.rescheduleReason,
             },
           });
           state.notice = result.pending
             ? "Sent to the admin for approval. The reservation moves once it is approved."
             : "Reservation rescheduled.";
+          state.rescheduleReason = "";
           state.modal = null;
           rescheduled = true;
         } catch (error) {
@@ -1636,6 +1787,19 @@ app.addEventListener("click", async (event) => {
       }
     }
     render();
+  } else if (action === "export-not-claimed") {
+    const query = state.reservationSearch.trim().toLowerCase();
+    const rows = state.reservations.filter((row) => isNotClaimed(row)
+      && (!state.reservationDateFilter || row.date === state.reservationDateFilter)
+      && (!query || `${row.docTypeName} ${row.purpose} ${row.fullName} ${row.requestId} ${row.status}`.toLowerCase().includes(query)));
+    const blob = new Blob(["\ufeff", notClaimedCsv(rows)], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `not-claimed-${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date())}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } else if (action === "reservation-filter") {
     state.reservationsFilter = button.dataset.value;
     render();

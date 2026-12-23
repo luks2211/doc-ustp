@@ -2477,6 +2477,15 @@ h1 {
 .mini-calendar .date-filter-note { margin: 10px 0 0; color: #5b6478; font-size: .9rem; }
 .mini-calendar .link-button { background: none; border: 0; padding: 0; color: #1a56c4; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 
+/* staff reschedule approval */
+.badges .pending-badge { background: #fff3cd; color: #8a5a00; font-weight: 700; }
+.reschedule-reason { display: block; margin: 14px 0 0; }
+.reschedule-reason span { display: block; font-weight: 700; margin-bottom: 6px; color: #1a2456; }
+.reschedule-reason textarea { width: 100%; min-height: 70px; padding: 10px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; resize: vertical; box-sizing: border-box; }
+.log-row small { color: #5b6478; }
+
+.log-tools select { padding: 9px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; background: #fff; }
+
 /* reservations: "All dates" button next to the week strip */
 .mini-calendar .all-dates { width: 6%; min-width: 64px; }
 .mini-calendar .date-filter-note { margin: 10px 0 0; }
@@ -2541,3 +2550,16 @@ h1 {
 .schedule-modal > .field { margin: 6px 0 14px; }
 .schedule-edit-modal form { text-align: left; }
 .schedule-edit-modal footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; }
+
+/* Schedule page: add slot */
+.schedule-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.schedule-head h1 { margin: 0; }
+.add-slot-button { padding: 10px 18px; }
+.schedule-edit-modal select,
+.schedule-edit-modal input[type="date"],
+.schedule-edit-modal input[type="time"] { width: 100%; box-sizing: border-box; }
+.schedule-edit-modal { max-height: 92vh; overflow-y: auto; }
+.schedule-edit-modal h2 { margin: 6px 0 4px; }
+.schedule-edit-modal > p { margin: 0 0 8px; }
+.schedule-edit-modal .field { margin: 0 0 10px; gap: 4px; }
+.schedule-edit-modal form footer { margin-top: 8px; }
