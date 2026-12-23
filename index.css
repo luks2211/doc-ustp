@@ -2463,3 +2463,25 @@ h1 {
 .doc-row { background: #f6f7fb; border-radius: 10px; }
 .doc-page .field.wide { grid-column: 1 / -1; }
 @media (max-width: 800px) { .doc-head { display: none; } .doc-row { grid-template-columns: 1fr; } }
+
+/* Schedule page: document type filter (staff/admin) */
+.schedule-filter { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-weight: 600; color: #1a2456; }
+.schedule-filter select { padding: 9px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; min-width: 260px; background: #fff; }
+.times button { height: auto; min-height: 56px; padding-top: 6px; padding-bottom: 6px; }
+
+/* booked counts */
+.days .day-count { display: block; font-style: normal; font-size: 11px; font-weight: 600; color: #5b6478; margin-top: 2px; }
+.days .selected .day-count { color: #fff; }
+
+/* reservations: date filter note */
+.mini-calendar .date-filter-note { margin: 10px 0 0; color: #5b6478; font-size: .9rem; }
+.mini-calendar .link-button { background: none; border: 0; padding: 0; color: #1a56c4; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+/* staff reschedule approval */
+.badges .pending-badge { background: #fff3cd; color: #8a5a00; font-weight: 700; }
+.reschedule-reason { display: block; margin: 14px 0 0; }
+.reschedule-reason span { display: block; font-weight: 700; margin-bottom: 6px; color: #1a2456; }
+.reschedule-reason textarea { width: 100%; min-height: 70px; padding: 10px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; resize: vertical; box-sizing: border-box; }
+.log-row small { color: #5b6478; }
+
+.log-tools select { padding: 9px 12px; border: 1px solid #cbd2e1; border-radius: 8px; font: inherit; background: #fff; }
