@@ -688,6 +688,9 @@ function logSummary(row) {
   if (data.kind === "release") {
     return { title: `Released document${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
   }
+  if (data.kind === "cancel-request") {
+    return { title: `Cancel reservation #${data.reservationId}${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
+  }
   if (data.kind === "cancel") {
     return { title: `Cancelled reservation #${data.reservationId}${who}`, detail: `${data.document || ""} · request #${data.requestId || ""} · ${when}` };
   }
@@ -933,6 +936,15 @@ function modalView() {
       <footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="confirm-modal">${confirmLabel}</button></footer>
     </div></div>`;
   }
+  if (name === "Reservation Cancel Window" && state.role === "staff" && String(state.user?.Role).toLowerCase() === "staff") {
+    const error = state.notice ? `<p class="payment-error" role="alert">${escapeHtml(state.notice)}</p>` : "";
+    return `<div class="modal-backdrop" data-action="backdrop"><div class="modal alert-modal schedule-edit-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <h2 id="modal-heading">Cancel reservation</h2><p>The admin must approve this cancellation before it takes effect.</p>
+      <label class="field"><span>Reason for cancelling (required)</span><textarea name="cancelReason" maxlength="255"></textarea></label>
+      ${error}
+      <footer><button type="button" class="outline" data-action="close-modal">Back</button><button type="button" class="primary" data-action="confirm-modal">Send for approval</button></footer>
+    </div></div>`;
+  }
   const logout = name === "Log Out?";
   return `<div class="modal-backdrop" data-action="backdrop"><div class="modal alert-modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
     <h2 id="modal-heading">${escapeHtml(name)}</h2>${logout ? `<footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="confirm-modal">Log Out</button></footer>` : `<footer><button type="button" class="outline" data-action="close-modal">Cancel</button><button type="button" class="primary" data-action="confirm-modal">Confirm</button></footer>`}
@@ -977,7 +989,7 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Password Request", "Edit Document", "Add Schedule Slot"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
+  const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Password Request", "Edit Document", "Reservation Cancel Window", "Add Schedule Slot"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
     ? toastMarkup(state.notice)
     : "";
   app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${pageView()}</section>${modalView()}${notice}</main>`;
@@ -1840,15 +1852,16 @@ app.addEventListener("click", async (event) => {
       }
     } else if (state.modal.name === "Reservation Deletion Window" || state.modal.name === "Reservation Cancel Window") {
       try {
-        await apiRequest("/api/reservations", {
+        const result = await apiRequest("/api/reservations", {
           method: "POST",
-          body: { action: "cancel", reservationId: state.modal.reservationId },
+          body: { action: "cancel", reservationId: state.modal.reservationId, reason: app.querySelector('[name="cancelReason"]')?.value || "" },
         });
-        state.notice = "Reservation cancelled.";
+        state.notice = result.pending ? "Cancellation sent to the admin for approval." : "Reservation cancelled.";
       } catch (error) {
         state.notice = error.message;
+        if (app.querySelector('[name="cancelReason"]')) { render(); return; }
       }
-      if (state.notice === "Reservation cancelled.") {
+      if (state.notice === "Reservation cancelled." || state.notice.startsWith("Cancellation sent")) {
         try {
           await loadPageData("reservations");
         } catch (error) {

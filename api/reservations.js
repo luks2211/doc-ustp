@@ -150,6 +150,19 @@ export default async function handler(req, res) {
         return { reservationId, status: "Claimed" };
       }
 
+      if (body.action === "cancel" && user.role === "staff") {
+        // Staff cancellations wait for an admin, like reschedules do.
+        if (!reason) throw httpError("Add a reason for cancelling this reservation.", 400);
+        if (await hasPendingChange(connection, reservationId)) {
+          throw httpError("A change for this reservation is already waiting for admin approval.", 409);
+        }
+        const logId = await insertRescheduleLog(connection, {
+          user, reservationId, reason, approved: false,
+          actionData: { kind: "cancel-request", reservationId, requestItemId: reservation.RequestItemID, ...(await describeReservation(connection, reservationId)) },
+        });
+        return { logId, pending: true, reservationId };
+      }
+
       if (body.action === "cancel") {
         await connection.execute(
           "UPDATE ReservationItem SET ReservationStatus = 'Cancelled' WHERE ReservationID = ?",

@@ -130,6 +130,24 @@ export async function applyApprovedReschedule(connection, log, now = new Date())
   return true;
 }
 
+// Called when an admin approves a staff cancellation request in Action Logs.
+export async function applyApprovedCancel(connection, log) {
+  const action = parseActionData(log.ActionData);
+  if (action?.kind !== "cancel-request") return false;
+  const reservationId = parseId(action.reservationId);
+  if (!reservationId || reservationId !== Number(log.TargetID)) {
+    throw httpError("The requested cancellation is invalid.", 409);
+  }
+  const reservation = await loadReservation(connection, reservationId);
+  if (!reservation) throw httpError("The reservation no longer exists. Reject this action.", 409);
+  if (reservation.ReservationStatus !== "Reserved") {
+    throw httpError("This reservation is no longer active, so it cannot be cancelled. Reject this action.", 409);
+  }
+  await connection.execute("UPDATE ReservationItem SET ReservationStatus = 'Cancelled' WHERE ReservationID = ?", [reservationId]);
+  await connection.execute("UPDATE RequestItem SET ItemStatus = 'Cancelled' WHERE RequestItemID = ?", [reservation.RequestItemID]);
+  return true;
+}
+
 // Records an action that has ALREADY been carried out (payment review, release, cancel).
 // Staff entries are 'Pending' so the admin can acknowledge or flag them; an admin's own
 // action is recorded as 'Approved'. ActionData lets the Action Logs page describe it.

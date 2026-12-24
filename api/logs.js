@@ -1,6 +1,6 @@
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
-import { applyApprovedReschedule } from "./_approval.js";
+import { applyApprovedReschedule, applyApprovedCancel } from "./_approval.js";
 import { parseId, readBody, requireMethod, sendError } from "./_http.js";
 
 export default async function handler(req, res) {
@@ -115,6 +115,7 @@ export default async function handler(req, res) {
       // Approving a staff reschedule is what actually moves the reservation.
       if (decision === "Approved" && log.TargetType === "Reservation") {
         await applyApprovedReschedule(connection, log);
+        await applyApprovedCancel(connection, log);
       }
 
       await connection.execute(
