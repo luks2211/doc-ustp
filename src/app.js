@@ -978,9 +978,26 @@ function render() {
     return;
   }
   const notice = state.notice && !["Review Payment", "Refund Request", "Refund Review", "Reset Password", "Password Request", "Edit Document", "Add Schedule Slot"].includes(state.modal?.name) && !(state.page === "request" && state.wizard)
-    ? `<p class="wizard-notice" role="status">${escapeHtml(state.notice)}</p>`
+    ? toastMarkup(state.notice)
     : "";
-  app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${notice}${pageView()}</section>${modalView()}</main>`;
+  app.innerHTML = `<main class="portal ${state.role}">${sidebar()}<section class="content">${missedAlert()}${pageView()}</section>${modalView()}${notice}</main>`;
+  scheduleToastDismiss();
+}
+
+let toastTimer = null;
+function toastMarkup(message) {
+  const isError = /\b(must|cannot|can't|could not|couldn't|not |no more|invalid|required|already|failed|error|unable|does not|doesn't|mismatch)/i.test(message);
+  return `<div class="toast ${isError ? "toast-error" : "toast-ok"}" role="${isError ? "alert" : "status"}"><span class="toast-icon" aria-hidden="true">${isError ? "!" : "✓"}</span><span class="toast-text">${escapeHtml(message)}</span><button type="button" class="toast-close" data-action="toast-close" aria-label="Dismiss">×</button></div>`;
+}
+function scheduleToastDismiss() {
+  clearTimeout(toastTimer);
+  const toast = app.querySelector(".toast");
+  if (!toast) return;
+  const message = state.notice;
+  toastTimer = setTimeout(() => {
+    if (state.notice === message) state.notice = "";
+    toast.remove();
+  }, 7000);
 }
 
 async function apiRequest(path, options = {}) {
@@ -1585,6 +1602,9 @@ app.addEventListener("click", async (event) => {
       if (state.modal) state.modal = { ...state.modal, studentId, password };
     }
     render();
+  } else if (action === "toast-close") {
+    state.notice = "";
+    app.querySelector(".toast")?.remove();
   } else if (action === "switch-role") {
     selectLoginPortal(state.loginRole === "staff" ? "student" : "staff");
   } else if (action === "dismiss-missed") {
