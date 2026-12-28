@@ -1,11 +1,23 @@
 import { getPool, withTransaction } from "./_db.js";
 import { requireUser } from "./_auth.js";
 import { applyApprovedReschedule, applyApprovedCancel } from "./_approval.js";
+import { buildReport, parseReportRange } from "./_report.js";
 import { parseId, readBody, requireMethod, sendError } from "./_http.js";
 
 export default async function handler(req, res) {
   const user = requireUser(req, res, ["staff", "admin"]);
   if (!user) return;
+
+  if (req.method === "GET" && req.query?.report) {
+    if (user.role !== "admin") return res.status(403).json({ error: "Only an administrator can view reports." });
+    const range = parseReportRange(req.query);
+    if (range.error) return res.status(400).json({ error: range.error });
+    try {
+      return res.status(200).json(await buildReport(getPool(), range));
+    } catch (error) {
+      return sendError(res, error);
+    }
+  }
 
   if (req.method === "GET") {
     try {

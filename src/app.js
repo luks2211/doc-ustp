@@ -191,7 +191,7 @@ function sidebar() {
   const links = state.role === "student"
     ? studentNav
     : isAdmin
-      ? [...staffNav, ["refunds", "Refunds", "8360917b2a9c2969.png"], ["documents", "Documents", "b36150c398756307.png"], ["accounts", "Accounts", "b36150c398756307.png"]]
+      ? [...staffNav, ["refunds", "Refunds", "8360917b2a9c2969.png"], ["documents", "Documents", "b36150c398756307.png"], ["reports", "Reports", "8360917b2a9c2969.png"], ["accounts", "Accounts", "b36150c398756307.png"]]
       : staffNav;
   return `
     <aside class="sidebar">
@@ -591,6 +591,73 @@ function refundCard(refund) {
   </article>`;
 }
 
+const peso = (value) => `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function manilaDate(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(d);
+}
+
+async function loadReport() {
+  const range = state.reportRange || { from: manilaDate(-29), to: manilaDate() };
+  state.reportRange = range;
+  state.report = await apiRequest(`/api/logs?report=1&from=${range.from}&to=${range.to}`);
+}
+
+function reportCsv(report) {
+  const rows = [
+    ["DocUSTP report", `${report.from} to ${report.to}`],
+    [],
+    ["Requests", report.requests], ["Paid requests", report.paidRequests],
+    ["Gross revenue", report.gross], ["Refunded", report.refunded], ["Net revenue", report.net],
+    ["Claimed", report.attendance.claimed], ["Not claimed", report.attendance.notClaimed],
+    ["Show rate %", report.attendance.showRate ?? ""],
+    [],
+    ["Document type", "Items", "Copies", "Revenue"],
+    ...report.byDoc.map((row) => [row.name, row.items, row.copies, row.revenue]),
+    [],
+    ["Date", "Requests", "Revenue"],
+    ...report.byDay.map((row) => [row.day, row.requests, row.revenue]),
+  ];
+  return rows.map((line) => line.map(csvCell).join(",")).join("\r\n");
+}
+
+function reportsPage() {
+  const range = state.reportRange || { from: manilaDate(-29), to: manilaDate() };
+  const report = state.report;
+  const preset = (label, from, to) => `<button type="button" class="outline" data-action="report-preset" data-from="${from}" data-to="${to}">${label}</button>`;
+  const monthStart = `${manilaDate().slice(0, 8)}01`;
+  const controls = `<div class="report-controls">
+    <label>From <input type="date" id="report-from" value="${range.from}"></label>
+    <label>To <input type="date" id="report-to" value="${range.to}"></label>
+    <button type="button" class="primary" data-action="report-apply">Apply</button>
+    ${preset("Last 7 days", manilaDate(-6), manilaDate())}${preset("Last 30 days", manilaDate(-29), manilaDate())}${preset("This month", monthStart, manilaDate())}
+    ${report ? `<button type="button" class="outline" data-action="report-csv">Download CSV</button>` : ""}
+  </div>`;
+  if (!report) return `<div class="page-scroll"><h1>Reports</h1>${controls}<p class="account-note">No report loaded.</p></div>`;
+  const att = report.attendance;
+  const maxItems = Math.max(1, ...report.byDoc.map((row) => row.items));
+  const maxDay = Math.max(1, ...report.byDay.map((row) => row.revenue));
+  const card = (label, value, hint = "") => `<div class="report-card"><span>${label}</span><b>${value}</b>${hint ? `<small>${hint}</small>` : ""}</div>`;
+  return `<div class="page-scroll"><h1>Reports</h1>
+    <p class="account-note">Requests filed from ${escapeHtml(report.from)} to ${escapeHtml(report.to)}. Revenue counts paid requests only (fee × copies).</p>
+    ${controls}
+    <div class="report-cards">
+      ${card("Requests", report.requests, `${report.paidRequests} paid`)}
+      ${card("Gross revenue", peso(report.gross))}
+      ${card("Refunded", peso(report.refunded), `${report.refundCount} approved`)}
+      ${card("Net revenue", peso(report.net))}
+      ${card("Show rate", att.showRate === null ? "—" : `${att.showRate}%`, `${att.claimed} claimed · ${att.notClaimed} not claimed`)}
+    </div>
+    <h2 class="account-list-title">Volume per document type</h2>
+    ${report.byDoc.length ? `<div class="report-table">${report.byDoc.map((row) => `<div class="report-row"><span>${escapeHtml(row.name)}</span><span class="report-bar"><i style="width:${Math.round((row.items / maxItems) * 100)}%"></i></span><span>${row.items} request${row.items === 1 ? "" : "s"} · ${row.copies} cop${row.copies === 1 ? "y" : "ies"}</span><b>${peso(row.revenue)}</b></div>`).join("")}</div>` : `<p class="account-note">No requests in this range.</p>`}
+    <h2 class="account-list-title">Claim attendance</h2>
+    <div class="report-cards">${card("Claimed", att.claimed)}${card("Not claimed", att.notClaimed, "missed or archived")}${card("Upcoming", att.upcoming)}${card("Cancelled", att.cancelled)}</div>
+    <h2 class="account-list-title">Revenue by day</h2>
+    ${report.byDay.length ? `<div class="report-table">${report.byDay.map((row) => `<div class="report-row"><span>${escapeHtml(row.day)}</span><span class="report-bar"><i style="width:${Math.round((row.revenue / maxDay) * 100)}%"></i></span><span>${row.requests} request${row.requests === 1 ? "" : "s"}</span><b>${peso(row.revenue)}</b></div>`).join("")}</div>` : `<p class="account-note">No activity in this range.</p>`}
+  </div>`;
+}
+
 function refundsPage() {
   const filters = ["All", "Pending", "Approved", "Rejected"];
   const visible = state.refunds.filter((row) => state.refundFilter === "All" || row.status === state.refundFilter);
@@ -961,6 +1028,7 @@ function pageView() {
   if (state.page === "resets" && state.role === "staff") return resetsPage();
   if (state.page === "refunds" && String(state.user?.Role).toLowerCase() === "admin") return refundsPage();
   if (state.page === "documents" && String(state.user?.Role).toLowerCase() === "admin") return documentsPage();
+  if (state.page === "reports" && String(state.user?.Role).toLowerCase() === "admin") return reportsPage();
   if (state.page === "accounts" && String(state.user?.Role).toLowerCase() === "admin") return accountsPage();
   return requestHome();
 }
@@ -1064,6 +1132,8 @@ async function loadPageData(page = state.page) {
     state.refunds = state.role === "student" ? await apiRequest("/api/refunds").catch(() => []) : [];
   } else if (page === "refunds") {
     state.refunds = await apiRequest("/api/refunds");
+  } else if (page === "reports" && String(state.user?.Role).toLowerCase() === "admin") {
+    await loadReport();
   } else if (page === "profile") {
     const [profile, requests] = await Promise.all([
       apiRequest("/api/profile"),
@@ -1951,6 +2021,26 @@ app.addEventListener("click", async (event) => {
       }
     }
     render();
+  } else if (action === "report-apply" || action === "report-preset") {
+    const from = action === "report-preset" ? button.dataset.from : app.querySelector("#report-from")?.value;
+    const to = action === "report-preset" ? button.dataset.to : app.querySelector("#report-to")?.value;
+    state.notice = "";
+    state.reportRange = { from, to };
+    try {
+      await loadReport();
+    } catch (error) {
+      state.notice = error.message;
+    }
+    render();
+  } else if (action === "report-csv") {
+    const blob = new Blob(["\ufeff", reportCsv(state.report)], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `docustp-report-${state.report.from}_to_${state.report.to}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } else if (action === "export-not-claimed") {
     const query = state.reservationSearch.trim().toLowerCase();
     const rows = state.reservations.filter((row) => isNotClaimed(row)
