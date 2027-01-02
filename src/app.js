@@ -427,7 +427,8 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
     const dayBooked = schedules.filter((slot) => slot.AvailableDate === dateValue).reduce((sum, slot) => sum + Number(slot.CurrentBookings || 0), 0);
     return `<button type="button" class="${selected ? "selected" : ""}" data-action="select-day" data-calendar="${calendarId}" data-date="${dateValue}"${role === "student" && !hasSlots ? " disabled" : ""}><small>${formatDate(date, { weekday: "short" }).toUpperCase()}</small><strong>${date.getDate()}</strong>${role === "staff" && calendarId === "schedule" ? `<em class="day-count">${dayBooked} booked</em>` : ""}</button>`;
   }).join("");
-  const monthButtons = months.map((name, index) => `<button type="button" class="${month === index ? "selected" : ""}" data-action="select-month" data-calendar="${calendarId}" data-month="${index}">${name}</button>`).join("");
+  const monthButtons = months.map((name, index) => `<button type="button" class="${month === index ? "selected" : ""}" data-action="select-month" data-calendar="${calendarId}" data-month="${index}" data-year="${year}">${name}</button>`).join("");
+  const yearSwitch = `<div class="year-switch"><button type="button" data-action="shift-year" data-calendar="${calendarId}" data-dir="-1" aria-label="Previous year">‹</button><strong>${year}</strong><button type="button" data-action="shift-year" data-calendar="${calendarId}" data-dir="1" aria-label="Next year">›</button></div>`;
   const daySlots = schedules.filter((slot) => slot.AvailableDate === dateKey(selectedDate));
   const selectedSlot = daySlots.find((slot) => Number(slot.ScheduleID) === Number(calendar.scheduleId));
   const timeButtons = daySlots.map((slot) => {
@@ -443,7 +444,7 @@ function calendarView(role, calendarId = "schedule", includeSummary = true) {
   const continueAction = calendarId === "schedule" && role === "student" ? "start-request" : "schedule-continue";
   return `<div class="calendar card" data-calendar-view="${calendarId}">
     <b class="select-date">Select Date <span>- ${formatDate(selectedDate, { month: "long", year: "numeric" })}</span></b>
-    <div class="months">${monthButtons}</div>
+    ${yearSwitch}<div class="months">${monthButtons}</div>
     <div class="days">
       <button type="button" class="arrow" data-action="shift-week" data-calendar="${calendarId}" data-offset="-7" aria-label="Previous week">‹</button>
       ${daysMarkup}
@@ -1742,12 +1743,18 @@ app.addEventListener("click", async (event) => {
     render();
   } else if (action === "finish-request") {
     finishRequest();
-  } else if (action === "select-month") {
-    const calendar = state.calendars[button.dataset.calendar];
-    const day = calendar.selectedDate.getDate();
-    const year = calendar.selectedDate.getFullYear();
-    const month = Number(button.dataset.month);
-    calendar.selectedDate = new Date(year, month, Math.min(day, new Date(year, month + 1, 0).getDate()));
+  } else if (action === "select-month" || action === "shift-year") {
+    const calendarId = button.dataset.calendar;
+    const calendar = state.calendars[calendarId];
+    const current = calendar.selectedDate;
+    const year = action === "shift-year" ? current.getFullYear() + Number(button.dataset.dir) : Number(button.dataset.year || current.getFullYear());
+    const month = action === "shift-year" ? current.getMonth() : Number(button.dataset.month);
+    const prefix = `${year}-${String(month + 1).padStart(2, "0")}-`;
+    // Jump to the first day that has a slot in that month; otherwise keep the same day number.
+    const firstSlot = visibleSchedules(calendarId).map((slot) => slot.AvailableDate).filter((date) => date.startsWith(prefix)).sort()[0];
+    calendar.selectedDate = firstSlot
+      ? new Date(`${firstSlot}T12:00:00`)
+      : new Date(year, month, Math.min(current.getDate(), new Date(year, month + 1, 0).getDate()), 12);
     calendar.initialized = true;
     render();
   } else if (action === "select-day") {
